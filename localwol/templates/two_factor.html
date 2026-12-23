@@ -1,0 +1,25 @@
+{% extends 'base.html' %}{% from 'macros.html' import token with context %}
+{% block title %}Two-factor authentication{% endblock %}{% block width %}narrow{% endblock %}
+{% set nav = 'account' %}
+{% block main %}
+<h1>Two-factor authentication</h1>
+{% if qr %}
+<ol class="steps">
+  <li>Scan this code with an authenticator app on your phone.
+    <img class="qr" src="{{ qr }}" alt="QR code for the authenticator app">
+    <details><summary>Enter the key by hand</summary><code class="secret">{{ secret }}</code></details></li>
+  <li>Enter the 6-digit code that the app shows.
+    <form method="post" class="stack">{{ token() }}<input type="hidden" name="action" value="confirm">
+      <label>Code <input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required></label>
+      <button class="primary">Turn on</button>
+    </form></li>
+</ol>
+{% else %}
+<p>Two-factor authentication is on. If you change phone, set up a new authenticator: the old one and the old recovery codes stop working.</p>
+<form method="post" class="stack">{{ token() }}
+  <label>Current password <input name="current" type="password" autocomplete="current-password" required></label>
+  <div class="actions"><button class="primary" name="action" value="start">Set up new authenticator</button>
+  {% if not cfg.require_2fa %}<button class="danger" name="action" value="disable">Turn off</button>{% endif %}</div>
+</form>
+{% endif %}
+{% endblock %}

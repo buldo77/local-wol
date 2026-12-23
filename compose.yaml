@@ -1,0 +1,26 @@
+services:
+  local-wol:
+    image: ghcr.io/buldo77/local-wol:latest
+    container_name: local-wol
+    network_mode: host            # required: broadcast packets do not leave a Docker bridge
+    restart: unless-stopped
+    environment:
+      TZ: Europe/Rome
+      PORT: "8099"
+      # 127.0.0.1 = reachable only through a reverse proxy running on the NAS itself.
+      # Use the NAS address if the proxy runs on another machine.
+      BIND_ADDRESS: 127.0.0.1
+      ADMIN_USERNAME: local-admin
+      # Used only at the first start. If empty, a temporary password is written to the container log.
+      ADMIN_PASSWORD: ""
+      REQUIRE_2FA: "true"
+      COOKIE_SECURE: "true"       # sign-in works over https only
+      WAKE_TIMEOUT_SECONDS: "180"
+      LOG_RETENTION_DAYS: "365"
+    volumes:
+      - /share/Container/local-wol:/data
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, SETUID, SETGID, NET_RAW]   # NET_RAW is for ping
+    logging:
+      driver: json-file
+      options: {max-size: 5m, max-file: "3"}

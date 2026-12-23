@@ -1,0 +1,645 @@
+import hmac
+import re
+import secrets
+import sqlite3
+import threading
+import time
+from datetime import date, datetime, timedelta
+
+import pyotp
+import segno
+from flask import (Flask, Response, abort, flash, g, jsonify, redirect, render_template, request, session,
+                   url_for)
+from werkzeug.exceptions import NotFound
+from werkzeug.middleware.proxy_fix import ProxyFix
+from werkzeug.security import check_password_hash, generate_password_hash
+
+from . import __version__, db, forms, net, telegram
+from .wake import Scheduler, Waker
+
+DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+PUBLIC = {"static", "healthz", "login", "login_code"}
+MIN_PASSWORD = 10
+PAGE = 50
+
+
+class Throttle:
+    """Counts failures per key over a sliding window."""
+
+    def __init__(self, window=900):
+        self.window, self.items, self.lock = window, {}, threading.Lock()
+
+    def blocked(self, limits):
+        now = time.monotonic()
+        with self.lock:
+            self.items = {k: kept for k, v in self.items.items()
+                          if (kept := [t for t in v if now - t < self.window])}
+            return any(len(self.items.get(key, ())) >= limit for key, limit in limits.items())
+
+    def fail(self, *keys):
+        with self.lock:
+            for key in keys:
+                self.items.setdefault(key, []).append(time.monotonic())
+
+    def clear(self, *keys):
+        with self.lock:
+            for key in keys:
+                self.items.pop(key, None)
+
+
+def create_app(cfg):
+    cfg.tz  # an unknown TZ must stop the start, not break pages later
+    db.init(cfg)
+    app = Flask(__name__)
+    app.config.update(
+        SECRET_KEY=db.secret_key(cfg.data_dir),
+        SESSION_COOKIE_NAME="localwol",
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SAMESITE="Lax",
+        SESSION_COOKIE_SECURE=cfg.cookie_secure,
+        PERMANENT_SESSION_LIFETIME=timedelta(hours=cfg.session_hours),
+        MAX_CONTENT_LENGTH=1024 * 1024,
+    )
+    if cfg.trust_proxy:
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
+    waker = app.waker = Waker(cfg)
+    scheduler = app.scheduler = Scheduler(cfg, waker)
+    if cfg.background:
+        scheduler.start()
+    statuses = net.StatusCache()
+    throttle = Throttle()
+    dummy_hash = generate_password_hash(secrets.token_hex())
+
+    # ---- request plumbing -------------------------------------------------
+
+    def conn():
+        if "db" not in g:
+            g.db = db.connect(cfg.db_path)
+        return g.db
+
+    @app.teardown_appcontext
+    def close(_error):
+        if "db" in g:
+            g.pop("db").close()
+
+    def one(sql, *args):
+        return conn().execute(sql, args).fetchone()
+
+    def rows(sql, *args):
+        return conn().execute(sql, args).fetchall()
+
+    def run(sql, *args):
+        return conn().execute(sql, args)
+
+    @app.before_request
+    def guard():
+        g.user = None
+        if request.endpoint in ("static", "healthz"):
+            return None
+        if request.method == "POST":
+            sent = request.form.get("csrf") or request.headers.get("X-CSRF-Token", "")
+            if not hmac.compare_digest(sent.encode(), session.get("csrf", "").encode()) or not sent:
+                if not session.get("uid"):
+                    if wants_json():
+                        return jsonify(error="signed out"), 401
+                    flash("The page had expired. Try again.", "error")
+                    return redirect(url_for("login"))
+                abort(400, "This page has expired. Reload it and try again.")
+        if session.get("uid"):
+            user = one("SELECT * FROM users WHERE id = ?", session["uid"])
+            # Counted from the sign-in: an open page keeps asking for news and would never expire.
+            fresh = time.time() - session.get("since", 0) < cfg.session_hours * 3600
+            if fresh and user and user["is_active"] and user["session_version"] == session.get("sv"):
+                g.user = user
+            else:
+                session.clear()
+        if request.endpoint in PUBLIC:
+            return None
+        if not g.user:
+            if request.path.startswith("/api/") or wants_json():
+                return jsonify(error="signed out"), 401
+            return redirect(url_for("login"))
+        # First access: own password first, then the authenticator.
+        if g.user["must_change"]:
+            allowed, target = {"password", "logout"}, "password"
+        elif cfg.require_2fa and not g.user["totp_secret"]:
+            allowed, target = {"two_factor", "logout"}, "two_factor"
+        else:
+            allowed = None
+        if allowed and request.endpoint not in allowed:
+            return redirect(url_for(target))
+        if request.path.startswith("/admin") and not g.user["is_admin"]:
+            abort(403)
+        return None
+
+    def wants_json():
+        return request.accept_mimetypes.best == "application/json"
+
+    def csrf():
+        if "csrf" not in session:
+            session["csrf"] = secrets.token_urlsafe(24)
+        return session["csrf"]
+
+    @app.context_processor
+    def context():
+        ready = bool(g.get("user")) and not g.user["must_change"] and bool(
+            g.user["totp_secret"] or not cfg.require_2fa)
+        return {"csrf": csrf, "user": g.get("user"), "ready": ready, "cfg": cfg, "version": __version__,
+                "DAYS": DAYS, "min_password": MIN_PASSWORD}
+
+    @app.template_filter("when")
+    def when(stamp):
+        return datetime.fromtimestamp(stamp, cfg.tz).strftime("%d %b %Y, %H:%M") if stamp else "Never"
+
+    @app.template_filter("day")
+    def day(text):
+        return date.fromisoformat(text).strftime("%a %d %b %Y")
+
+    @app.after_request
+    def headers(response):
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+            "connect-src 'self'; manifest-src 'self'; form-action 'self'; base-uri 'none'; "
+            "frame-ancestors 'none'")
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "same-origin"
+        if request.endpoint != "static":
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.errorhandler(400)
+    @app.errorhandler(403)
+    @app.errorhandler(404)
+    @app.errorhandler(405)
+    @app.errorhandler(413)
+    @app.errorhandler(500)
+    def error(exc):
+        text = {403: "This page is for administrators only.",
+                404: "This page or item does not exist, or it was deleted.",
+                405: "This address only accepts the buttons of the application.",
+                413: "The file is larger than 1 MB.",
+                500: "Something went wrong. The details are in the container log."}.get(exc.code, exc.description)
+        if wants_json():
+            return jsonify(error=text), exc.code
+        return render_template("error.html", text=text), exc.code
+
+    @app.errorhandler(OverflowError)
+    def too_large(_exc):
+        # A number in the address that no record can have.
+        return error(NotFound())
+
+    @app.get("/healthz")
+    def healthz():
+        one("SELECT 1")
+        return "ok"
+
+    # ---- sign in ----------------------------------------------------------
+
+    def sign_in(user):
+        session.clear()
+        session.permanent = True
+        session["uid"], session["sv"] = user["id"], user["session_version"]
+        session["since"] = int(time.time())
+        # A change of authenticator left halfway is dropped, the one in use stays.
+        run("UPDATE users SET last_login = ?, totp_pending = CASE WHEN totp_secret IS NULL THEN totp_pending END "
+            "WHERE id = ?", int(time.time()), user["id"])
+        return redirect(url_for("index"))
+
+    @app.route("/login", methods=["GET", "POST"])
+    def login():
+        if request.method == "GET":
+            return redirect(url_for("index")) if g.user else render_template("login.html")
+        name = request.form.get("username", "").strip()
+        ip = request.remote_addr or "?"
+        pair = ("login", name.lower(), ip)
+        if throttle.blocked({pair: 5, ("ip", ip): 30}):
+            flash("Too many failed attempts. Wait 15 minutes and try again.", "error")
+            return render_template("login.html", username=name), 429
+        user = one("SELECT * FROM users WHERE username = ?", name)
+        valid = check_password_hash(user["password_hash"] if user else dummy_hash,
+                                    request.form.get("password", ""))
+        if not (valid and user and user["is_active"]):
+            throttle.fail(pair, ("ip", ip))
+            app.logger.warning("Failed sign-in for %r from %s", name[:60], ip)
+            flash("Wrong username or password.", "error")
+            return render_template("login.html", username=name), 401
+        throttle.clear(pair)
+        if user["totp_secret"]:
+            session.clear()
+            session["pending"] = [user["id"], user["session_version"], int(time.time())]
+            return redirect(url_for("login_code"))
+        return sign_in(user)
+
+    def use_totp(user, code):
+        """Accept a current code once; the neighbouring steps absorb clock drift."""
+        totp, now = pyotp.TOTP(user["totp_secret"]), int(time.time()) // 30
+        for step in (now, now - 1, now + 1):
+            if hmac.compare_digest(totp.generate_otp(step), code):
+                return run("UPDATE users SET totp_last_step = ? WHERE id = ? AND totp_last_step < ?",
+                           step, user["id"], step).rowcount == 1
+        return False
+
+    def use_recovery(user, code):
+        for item in rows("SELECT * FROM recovery_codes WHERE user_id = ?", user["id"]):
+            if check_password_hash(item["code_hash"], code):
+                return run("DELETE FROM recovery_codes WHERE id = ?", item["id"]).rowcount == 1
+        return False
+
+    @app.route("/login/code", methods=["GET", "POST"])
+    def login_code():
+        uid, version, started = session.get("pending") or (0, 0, 0)
+        user = one("SELECT * FROM users WHERE id = ? AND session_version = ? AND is_active = 1", uid, version)
+        if not user or not user["totp_secret"] or time.time() - started > 300:
+            session.pop("pending", None)
+            return redirect(url_for("login"))
+        if request.method == "GET":
+            return render_template("login_code.html")
+        key = ("code", uid)
+        if throttle.blocked({key: 8}):
+            flash("Too many wrong codes. Wait 15 minutes and try again.", "error")
+            return render_template("login_code.html"), 429
+        code = re.sub(r"[\s-]", "", request.form.get("code", "")).lower()
+        accepted = use_totp(user, code) if re.fullmatch(r"[0-9]{6}", code) else (
+            len(code) == 10 and use_recovery(user, code))
+        if not accepted:
+            throttle.fail(key)
+            flash("That code is not valid. Wait for the next one and check the time on your phone.", "error")
+            return render_template("login_code.html"), 401
+        throttle.clear(key)
+        return sign_in(user)
+
+    @app.post("/logout")
+    def logout():
+        session.clear()
+        return redirect(url_for("login"))
+
+    # ---- account ----------------------------------------------------------
+
+    def confirm_password(field="current"):
+        key = ("confirm", g.user["id"])
+        if throttle.blocked({key: 8}):
+            flash("Too many failed attempts. Wait 15 minutes and try again.", "error")
+            return False
+        if check_password_hash(g.user["password_hash"], request.form.get(field, "")):
+            throttle.clear(key)
+            return True
+        throttle.fail(key)
+        flash("The current password is wrong.", "error")
+        return False
+
+    @app.route("/account/password", methods=["GET", "POST"])
+    def password():
+        if request.method == "POST":
+            new = request.form.get("new", "")
+            if not confirm_password():
+                pass
+            elif not MIN_PASSWORD <= len(new) <= 200:
+                flash(f"The new password must have at least {MIN_PASSWORD} characters.", "error")
+            elif new != request.form.get("repeat"):
+                flash("The two new passwords are different.", "error")
+            elif new == request.form.get("current"):
+                flash("The new password must be different from the current one.", "error")
+            else:
+                run("UPDATE users SET password_hash = ?, must_change = 0, session_version = session_version + 1 "
+                    "WHERE id = ?", generate_password_hash(new), g.user["id"])
+                session["sv"] = g.user["session_version"] + 1
+                flash("Password changed. Other devices have been signed out.", "ok")
+                return redirect(url_for("index"))
+        return render_template("password.html")
+
+    @app.route("/account/2fa", methods=["GET", "POST"])
+    def two_factor():
+        user = g.user
+        if request.method == "POST":
+            action = request.form.get("action")
+            if action == "start":
+                if not user["totp_secret"] or confirm_password():
+                    run("UPDATE users SET totp_pending = ? WHERE id = ?", pyotp.random_base32(), user["id"])
+            elif action == "disable" and not cfg.require_2fa:
+                if confirm_password():
+                    run("UPDATE users SET totp_secret = NULL, totp_pending = NULL WHERE id = ?", user["id"])
+                    run("DELETE FROM recovery_codes WHERE user_id = ?", user["id"])
+                    flash("Two-factor authentication is off.", "ok")
+            elif action == "confirm" and user["totp_pending"]:
+                code = re.sub(r"\s", "", request.form.get("code", ""))
+                key = ("code", user["id"])
+                if throttle.blocked({key: 8}):
+                    flash("Too many wrong codes. Wait 15 minutes and try again.", "error")
+                elif not pyotp.TOTP(user["totp_pending"]).verify(code, valid_window=1):
+                    throttle.fail(key)
+                    flash("That code is not valid. Wait for the next one and check the time on your phone.",
+                          "error")
+                else:
+                    codes = [secrets.token_hex(5) for _ in range(8)]
+                    hashes = [generate_password_hash(c) for c in codes]
+                    with db.transaction(conn()):
+                        run("UPDATE users SET totp_secret = totp_pending, totp_pending = NULL, "
+                            "totp_last_step = ?, session_version = session_version + 1 WHERE id = ?",
+                            int(time.time()) // 30 + 1, user["id"])
+                        run("DELETE FROM recovery_codes WHERE user_id = ?", user["id"])
+                        conn().executemany("INSERT INTO recovery_codes (user_id, code_hash) VALUES (?, ?)",
+                                           [(user["id"], h) for h in hashes])
+                    session["sv"] = user["session_version"] + 1
+                    g.user = one("SELECT * FROM users WHERE id = ?", user["id"])
+                    return render_template("recovery.html", codes=[f"{c[:5]}-{c[5:]}" for c in codes])
+            return redirect(url_for("two_factor"))
+        if not user["totp_secret"] and not user["totp_pending"]:
+            run("UPDATE users SET totp_pending = ? WHERE id = ?", pyotp.random_base32(), user["id"])
+            user = one("SELECT * FROM users WHERE id = ?", user["id"])
+        qr = None
+        if user["totp_pending"]:
+            uri = pyotp.TOTP(user["totp_pending"]).provisioning_uri(user["username"], issuer_name="Local-WoL")
+            qr = segno.make(uri, error="m").svg_data_uri(scale=5, border=3, light="#fff")
+        return render_template("two_factor.html", qr=qr, secret=user["totp_pending"])
+
+    @app.get("/account")
+    def account():
+        token = db.get_setting(conn(), "telegram_token")
+        left = one("SELECT COUNT(*) n FROM recovery_codes WHERE user_id = ?", g.user["id"])["n"]
+        return render_template("account.html", telegram_ready=bool(token), codes_left=left,
+                               bot=db.get_setting(conn(), "telegram_bot"))
+
+    @app.post("/account/telegram")
+    def account_telegram():
+        token, action, uid = db.get_setting(conn(), "telegram_token"), request.form.get("action"), g.user["id"]
+        try:
+            if action == "disconnect":
+                run("UPDATE users SET telegram_chat_id = NULL, telegram_code = NULL WHERE id = ?", uid)
+                flash("Telegram disconnected.", "ok")
+            elif not token:
+                flash("An administrator has to set up the Telegram bot first.", "error")
+            elif action == "start":
+                run("UPDATE users SET telegram_code = ? WHERE id = ?", secrets.token_hex(8), uid)
+            elif action == "finish" and g.user["telegram_code"]:
+                chat = telegram.find_chat(token, g.user["telegram_code"])
+                if chat:
+                    telegram.call(token, "sendMessage", chat_id=chat, text="Local-WoL is connected to this chat.")
+                    run("UPDATE users SET telegram_chat_id = ?, telegram_code = NULL WHERE id = ?", chat, uid)
+                    flash("Telegram connected. You will receive every wake and its result.", "ok")
+                else:
+                    flash("No message from you yet. Open the bot, press Start, then try again.", "error")
+            elif action == "test" and g.user["telegram_chat_id"]:
+                telegram.call(token, "sendMessage", chat_id=g.user["telegram_chat_id"],
+                              text="Test message from Local-WoL.")
+                flash("Test message sent.", "ok")
+        except telegram.TelegramError as exc:
+            flash(f"{exc}.", "error")
+        return redirect(url_for("account"))
+
+    # ---- hosts ------------------------------------------------------------
+
+    def own_host(host_id):
+        return one("SELECT * FROM hosts WHERE id = ? AND user_id = ?", host_id, g.user["id"]) or abort(404)
+
+    @app.get("/")
+    def index():
+        hosts = rows("SELECT * FROM hosts WHERE user_id = ? ORDER BY name COLLATE NOCASE", g.user["id"])
+        return render_template("hosts.html", hosts=hosts)
+
+    @app.get("/api/state")
+    def state():
+        hosts = rows("SELECT * FROM hosts WHERE user_id = ?", g.user["id"])
+        wakes = {r["host_id"]: r for r in rows(
+            "SELECT * FROM wake_log WHERE id IN (SELECT MAX(id) FROM wake_log WHERE user_id = ? "
+            "AND host_id IS NOT NULL GROUP BY host_id)", g.user["id"])}
+        online = statuses.check(hosts)
+        now = int(time.time())
+        result = {}
+        for item in hosts:
+            wake = wakes.get(item["id"])
+            # The cached check may be older than the wake that has just found the host on.
+            just_on = wake and wake["outcome"] == "ok" and now - wake["finished_at"] <= statuses.ttl + 2
+            result[item["id"]] = {"online": online[item["id"]] or bool(just_on), "wake": wake and {
+                "id": wake["id"], "outcome": wake["outcome"], "detail": wake["detail"],
+                "seconds": now - wake["created_at"]}}
+        return jsonify(result)
+
+    @app.post("/hosts/<int:host_id>/wake")
+    def wake(host_id):
+        item = own_host(host_id)
+        started = waker.start(conn(), item, "manual")
+        if wants_json():
+            return jsonify(started=started)
+        flash(f"Waking {item['name']}." if started else f"{item['name']} is already being woken.", "ok")
+        return redirect(url_for("index"))
+
+    def host_form(item, status=200):
+        networks = net.attached_networks(cfg.interfaces)
+        return render_template("host_form.html", item=item, networks=networks), status
+
+    def routed_warning(item):
+        networks = net.attached_networks(cfg.interfaces)
+        if item["ip"] and networks and not item["broadcast"] and not net.is_attached(item["ip"], networks):
+            flash(f"{item['name']} is on a network the NAS is not attached to, so the packet will not reach it. "
+                  "Enter the broadcast address of that network and allow it on the router.", "warn")
+
+    def save_host(values, host_id=None):
+        columns = list(values)
+        if host_id:
+            run(f"UPDATE hosts SET {', '.join(c + ' = ?' for c in columns)} WHERE id = ? AND user_id = ?",
+                *values.values(), host_id, g.user["id"])
+        else:
+            run(f"INSERT INTO hosts (user_id, {', '.join(columns)}) VALUES (?{', ?' * len(columns)})",
+                g.user["id"], *values.values())
+
+    @app.route("/hosts/new", methods=["GET", "POST"])
+    @app.route("/hosts/<int:host_id>", methods=["GET", "POST"])
+    def edit_host(host_id=None):
+        item = dict(own_host(host_id)) if host_id else {"port": 9, "check_method": "none"}
+        if request.method == "GET":
+            return host_form(item)
+        try:
+            values = forms.host(request.form)
+            save_host(values, host_id)
+        except forms.Invalid as exc:
+            flash(f"{exc}.", "error")
+        except sqlite3.IntegrityError:
+            flash("You already have a host with this MAC address.", "error")
+        else:
+            flash(f"{values['name']} saved.", "ok")
+            routed_warning(values)
+            return redirect(url_for("index"))
+        return host_form({**request.form.to_dict(), "id": host_id}, 422)
+
+    @app.post("/hosts/<int:host_id>/delete")
+    def delete_host(host_id):
+        item = own_host(host_id)
+        run("DELETE FROM hosts WHERE id = ?", item["id"])
+        flash(f"{item['name']} deleted, together with its schedules.", "ok")
+        return redirect(url_for("index"))
+
+    @app.get("/hosts.csv")
+    def export():
+        data = rows("SELECT * FROM hosts WHERE user_id = ? ORDER BY name COLLATE NOCASE", g.user["id"])
+        return Response(forms.export_csv(data), mimetype="text/csv",
+                        headers={"Content-Disposition": "attachment; filename=wol-hosts.csv"})
+
+    @app.route("/hosts/import", methods=["GET", "POST"])
+    def import_hosts():
+        if request.method == "POST":
+            upload = request.files.get("file")
+            try:
+                if not upload or not upload.filename:
+                    raise forms.Invalid("Choose a CSV file")
+                current = rows("SELECT * FROM hosts WHERE user_id = ?", g.user["id"])
+                items = forms.import_csv(upload.read(), {h["mac"]: h for h in current})
+            except forms.Invalid as exc:
+                flash(f"{exc}.", "error")
+                return render_template("import.html", fields=forms.FIELDS), 422
+            added = updated = 0
+            with db.transaction(conn()):
+                for values in items:
+                    old = one("SELECT id FROM hosts WHERE user_id = ? AND mac = ?", g.user["id"], values["mac"])
+                    save_host(values, old and old["id"])
+                    added, updated = added + (not old), updated + bool(old)
+            flash(f"Import finished: {added} added, {updated} updated.", "ok")
+            return redirect(url_for("index"))
+        return render_template("import.html", fields=forms.FIELDS)
+
+    # ---- schedules --------------------------------------------------------
+
+    def own_schedule(item_id):
+        return one("SELECT * FROM schedules WHERE id = ? AND user_id = ?", item_id, g.user["id"]) or abort(404)
+
+    @app.get("/schedules")
+    def schedules():
+        items = rows("SELECT s.*, h.name host_name FROM schedules s JOIN hosts h ON h.id = s.host_id "
+                     "WHERE s.user_id = ? ORDER BY s.run_time, h.name COLLATE NOCASE", g.user["id"])
+        has_hosts = one("SELECT 1 FROM hosts WHERE user_id = ?", g.user["id"])
+        return render_template("schedules.html", items=items, has_hosts=has_hosts,
+                               now=datetime.now(cfg.tz).strftime("%H:%M"))
+
+    @app.route("/schedules/new", methods=["GET", "POST"])
+    @app.route("/schedules/<int:item_id>", methods=["GET", "POST"])
+    def edit_schedule(item_id=None):
+        item = dict(own_schedule(item_id)) if item_id else {"kind": "weekly", "days": "01234"}
+        status = 200
+        if request.method == "POST":
+            days = "".join(request.form.getlist("days"))
+            try:
+                target = own_host(request.form.get("host_id", 0, type=int))
+                values = {"host_id": target["id"], "enabled": 1, **forms.schedule(request.form, days, cfg.tz)}
+                if item_id:
+                    run(f"UPDATE schedules SET {', '.join(c + ' = ?' for c in values)} WHERE id = ?",
+                        *values.values(), item_id)
+                else:
+                    run(f"INSERT INTO schedules (user_id, {', '.join(values)}) "
+                        f"VALUES (?{', ?' * len(values)})", g.user["id"], *values.values())
+                flash(f"Schedule for {target['name']} saved.", "ok")
+                return redirect(url_for("schedules"))
+            except forms.Invalid as exc:
+                flash(f"{exc}.", "error")
+                item, status = {**request.form.to_dict(), "days": days, "id": item_id}, 422
+        hosts = rows("SELECT id, name FROM hosts WHERE user_id = ? ORDER BY name COLLATE NOCASE", g.user["id"])
+        if not hosts:
+            return redirect(url_for("schedules"))
+        return render_template("schedule_form.html", item=item, hosts=hosts,
+                               today=datetime.now(cfg.tz).date().isoformat()), status
+
+    @app.post("/schedules/<int:item_id>/toggle")
+    def toggle_schedule(item_id):
+        item = own_schedule(item_id)
+        if item["enabled"]:
+            run("UPDATE schedules SET enabled = 0 WHERE id = ?", item_id)
+        elif item["kind"] == "once":
+            flash("Choose a new date to use this schedule again.", "warn")
+            return redirect(url_for("edit_schedule", item_id=item_id))
+        else:
+            run("UPDATE schedules SET enabled = 1, last_run = ? WHERE id = ?",
+                forms.last_run_for(item["run_time"], cfg.tz), item_id)
+        return redirect(url_for("schedules"))
+
+    @app.post("/schedules/<int:item_id>/delete")
+    def delete_schedule(item_id):
+        own_schedule(item_id)
+        run("DELETE FROM schedules WHERE id = ?", item_id)
+        flash("Schedule deleted.", "ok")
+        return redirect(url_for("schedules"))
+
+    # ---- history ----------------------------------------------------------
+
+    @app.get("/history")
+    def history():
+        before = request.args.get("before", 2 ** 62, type=int)
+        items = rows("SELECT * FROM wake_log WHERE user_id = ? AND id < ? ORDER BY id DESC LIMIT ?",
+                     g.user["id"], min(before, 2 ** 62), PAGE + 1)
+        return render_template("history.html", items=items[:PAGE],
+                               older=items[PAGE - 1]["id"] if len(items) > PAGE else None)
+
+    # ---- administration ---------------------------------------------------
+
+    @app.get("/admin/users")
+    def users():
+        return render_template("users.html", items=rows("SELECT * FROM users ORDER BY username COLLATE NOCASE"))
+
+    @app.post("/admin/users/new")
+    def new_user():
+        name = request.form.get("username", "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9._@-]{2,40}", name):
+            flash("The username must have 2 to 40 letters, digits or . _ - @", "error")
+            return redirect(url_for("users"))
+        secret = db.temporary_password()
+        try:
+            db.create_user(conn(), name, secret, bool(request.form.get("is_admin")))
+        except sqlite3.IntegrityError:
+            flash(f"The username {name} is already in use.", "error")
+            return redirect(url_for("users"))
+        return render_template("temp_password.html", name=name, secret=secret, created=True)
+
+    @app.post("/admin/users/<int:user_id>/<action>")
+    def change_user(user_id, action):
+        target = one("SELECT * FROM users WHERE id = ?", user_id) or abort(404)
+        name = target["username"]
+        if user_id == g.user["id"]:
+            flash("You cannot change your own account here. Use the Account page.", "error")
+        elif action == "reset":
+            secret = db.temporary_password()
+            run("UPDATE users SET password_hash = ?, must_change = 1, session_version = session_version + 1 "
+                "WHERE id = ?", generate_password_hash(secret), user_id)
+            return render_template("temp_password.html", name=name, secret=secret, created=False)
+        elif action == "reset-2fa":
+            with db.transaction(conn()):
+                run("UPDATE users SET totp_secret = NULL, totp_pending = NULL, "
+                    "session_version = session_version + 1 WHERE id = ?", user_id)
+                run("DELETE FROM recovery_codes WHERE user_id = ?", user_id)
+            flash(f"Authenticator removed for {name}.", "ok")
+        elif action == "active":
+            run("UPDATE users SET is_active = 1 - is_active, session_version = session_version + 1 WHERE id = ?",
+                user_id)
+            flash(f"{name} {'disabled' if target['is_active'] else 'enabled'}.", "ok")
+        elif action == "admin":
+            run("UPDATE users SET is_admin = 1 - is_admin WHERE id = ?", user_id)
+            flash(f"{name} is {'no longer' if target['is_admin'] else 'now'} an administrator.", "ok")
+        elif action == "delete":
+            run("DELETE FROM users WHERE id = ?", user_id)
+            flash(f"{name} deleted, with all their hosts, schedules and history.", "ok")
+        else:
+            abort(404)
+        return redirect(url_for("users"))
+
+    @app.route("/admin/settings", methods=["GET", "POST"])
+    def settings():
+        if request.method == "POST":
+            token = request.form.get("token", "").strip()
+            try:
+                if request.form.get("action") == "remove":
+                    token = bot = ""
+                elif not re.fullmatch(r"[0-9]{5,20}:[A-Za-z0-9_-]{20,100}", token):
+                    raise telegram.TelegramError("That does not look like a bot token from BotFather")
+                else:
+                    bot = telegram.call(token, "getMe")["username"]
+            except telegram.TelegramError as exc:
+                flash(f"{exc}.", "error")
+            else:
+                if bot != db.get_setting(conn(), "telegram_bot"):
+                    # A different bot cannot write to chats opened with the old one.
+                    run("UPDATE users SET telegram_chat_id = NULL, telegram_code = NULL")
+                db.set_setting(conn(), "telegram_token", token)
+                db.set_setting(conn(), "telegram_bot", bot)
+                flash(f"Telegram bot @{bot} saved." if bot else "Telegram bot removed.", "ok")
+            return redirect(url_for("settings"))
+        return render_template("settings.html", bot=db.get_setting(conn(), "telegram_bot"),
+                               ping_works=net.is_online("ping", "127.0.0.1", None),
+                               networks=net.attached_networks(cfg.interfaces))
+
+    return app

@@ -1,0 +1,28 @@
+{% extends 'base.html' %}{% from 'macros.html' import token with context %}
+{% block title %}{{ 'Edit host' if item.id else 'Add host' }}{% endblock %}{% block width %}narrow{% endblock %}
+{% set nav = 'index' %}
+{% block main %}
+<h1>{{ 'Edit host' if item.id else 'Add host' }}</h1>
+<form method="post" class="stack">{{ token() }}
+  <label>Name <input name="name" value="{{ item.name or '' }}" maxlength="60" required></label>
+  <label>MAC address <input name="mac" value="{{ item.mac or '' }}" placeholder="00:11:22:aa:bb:cc" autocapitalize="none" spellcheck="false" required></label>
+  <label>IP address <input name="ip" value="{{ item.ip or '' }}" placeholder="192.168.1.20" inputmode="decimal"><small>Optional. Needed to see whether the host is on.</small></label>
+  <fieldset><legend>Online check</legend>
+    {% for value, label in [('none', 'None'), ('ping', 'Ping'), ('tcp', 'TCP port')] %}
+    <label class="choice"><input type="radio" name="check_method" value="{{ value }}" {% if item.check_method == value %}checked{% endif %}> {{ label }}</label>
+    {% endfor %}
+    <label data-when="check_method=tcp">TCP port <input name="check_port" value="{{ item.check_port or '' }}" inputmode="numeric" maxlength="5"><small>3389 for Remote Desktop, 22 for SSH</small></label>
+  </fieldset>
+  <details {% if item.broadcast or item.port|string != '9' %}open{% endif %}><summary>Network options</summary>
+    <label>Broadcast address <input name="broadcast" value="{{ item.broadcast or '' }}" list="networks" inputmode="decimal" placeholder="Automatic">
+      <small>Leave empty to send on every network the NAS is attached to{% if networks %}: {% for n in networks %}{{ n.network }}{{ ', ' if not loop.last }}{% endfor %}{% endif %}. For a VLAN behind the router, enter its broadcast address.</small></label>
+    <datalist id="networks">{% for n in networks %}<option value="{{ n.broadcast }}">{{ n.interface }}</option>{% endfor %}</datalist>
+    <label>WoL port <input name="port" value="{{ item.port }}" inputmode="numeric" maxlength="5"></label>
+  </details>
+  <label>Notes <input name="notes" value="{{ item.notes or '' }}" maxlength="200"></label>
+  <div class="actions"><button class="primary">Save host</button><a class="button" href="{{ url_for('index') }}">Cancel</a></div>
+</form>
+{% if item.id %}
+<form method="post" action="{{ url_for('delete_host', host_id=item.id) }}" class="apart" data-confirm="Delete this host and its schedules?">{{ token() }}<button class="danger">Delete host</button></form>
+{% endif %}
+{% endblock %}

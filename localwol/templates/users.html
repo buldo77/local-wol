@@ -1,0 +1,32 @@
+{% extends 'base.html' %}{% from 'macros.html' import token with context %}
+{% block title %}Users{% endblock %}
+{% set nav = 'users' %}
+{% block main %}
+<h1>Users</h1>
+<form method="post" action="{{ url_for('new_user') }}" class="inline">{{ token() }}
+  <label>New username <input name="username" maxlength="40" autocapitalize="none" autocomplete="off" required></label>
+  <label class="choice"><input type="checkbox" name="is_admin" value="1"> Administrator</label>
+  <button class="primary">Create user</button>
+</form>
+<ul class="list users">
+  {% for u in items %}
+  <li class="{{ '' if u.is_active else 'off' }}">
+    <div class="who"><strong>{{ u.username }}</strong>
+      <span>{{ 'Administrator' if u.is_admin else 'User' }}{% if not u.is_active %}, disabled{% endif %}{% if u.must_change %}, temporary password{% endif %}{% if not u.totp_secret %}, no two-factor{% endif %}. Last sign-in: {{ u.last_login|when }}</span></div>
+    {% if u.id != user.id %}
+    <details class="menu"><summary>Manage</summary><div class="actions">
+      {% for action, label, ask in [
+        ('reset', 'Reset password', 'Replace the password of ' ~ u.username ~ '?'),
+        ('reset-2fa', 'Reset two-factor', 'Remove the authenticator of ' ~ u.username ~ '?'),
+        ('admin', 'Remove administrator' if u.is_admin else 'Make administrator', ''),
+        ('active', 'Disable' if u.is_active else 'Enable', ''),
+        ('delete', 'Delete', 'Delete ' ~ u.username ~ ' with all their hosts, schedules and history?')] %}
+      <form method="post" action="{{ url_for('change_user', user_id=u.id, action=action) }}" {% if ask %}data-confirm="{{ ask }}"{% endif %}>{{ token() }}<button {% if action == 'delete' %}class="danger"{% endif %}>{{ label }}</button></form>
+      {% endfor %}
+    </div></details>
+    {% else %}<span class="you">You</span>{% endif %}
+  </li>
+  {% endfor %}
+</ul>
+<p class="aside">Hosts, schedules and history are private: this page does not show them, not even to administrators.</p>
+{% endblock %}

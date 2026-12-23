@@ -1,0 +1,14 @@
+{% extends 'base.html' %}{% from 'macros.html' import token with context %}
+{% block title %}Import hosts{% endblock %}{% block width %}narrow{% endblock %}
+{% set nav = 'index' %}
+{% block main %}
+<h1>Import hosts</h1>
+<p>Choose a CSV file whose first line has these column names. Only <code>name</code> and <code>mac</code> are required.</p>
+<pre>{{ fields|join(',') }}
+Office PC,00:11:22:aa:bb:cc,192.168.1.20,,9,tcp,3389,Desk by the window</pre>
+<p>A host whose MAC address you already have is updated; columns missing from the file keep their value. If any line is wrong, nothing is imported.</p>
+<form method="post" enctype="multipart/form-data" class="stack">{{ token() }}
+  <label>CSV file <input type="file" name="file" accept=".csv,text/csv" required></label>
+  <div class="actions"><button class="primary">Import hosts</button><a class="button" href="{{ url_for('index') }}">Cancel</a></div>
+</form>
+{% endblock %}

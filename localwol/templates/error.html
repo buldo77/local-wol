@@ -1,0 +1,3 @@
+{% extends 'base.html' %}{% from 'macros.html' import token with context %}
+{% block title %}Problem{% endblock %}{% block width %}narrow{% endblock %}
+{% block main %}<h1>This did not work</h1><p>{{ text }}</p><p><a class="button primary" href="{{ url_for('index') }}">Go to hosts</a></p>{% endblock %}

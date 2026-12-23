@@ -1,0 +1,37 @@
+{% from 'macros.html' import token with context %}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="csrf" content="{{ csrf() }}">
+<meta name="theme-color" content="#17323f">
+<title>{% block title %}{% endblock %} | Local-WoL</title>
+<link rel="icon" href="{{ url_for('static', filename='icon.svg') }}" type="image/svg+xml">
+<link rel="apple-touch-icon" href="{{ url_for('static', filename='icon-180.png') }}">
+<link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css', v=version) }}">
+<script src="{{ url_for('static', filename='app.js', v=version) }}" defer></script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="{{ url_for('index') }}"><img src="{{ url_for('static', filename='icon.svg') }}" alt="" width="28" height="28">Local-WoL</a>
+  {% if user %}
+  <form method="post" action="{{ url_for('logout') }}" class="signout">{{ token() }}<span>{{ user.username }}</span><button class="link">Sign out</button></form>
+  {% endif %}
+</header>
+{% if ready %}
+<nav aria-label="Main">
+  {% for endpoint, label in [('index', 'Hosts'), ('schedules', 'Schedules'), ('history', 'History'), ('account', 'Account')] + ([('users', 'Users'), ('settings', 'Settings')] if user.is_admin else []) %}
+  <a href="{{ url_for(endpoint) }}" {% if nav == endpoint %}aria-current="page"{% endif %}>{{ label }}</a>
+  {% endfor %}
+</nav>
+{% endif %}
+<main class="{% block width %}{% endblock %}">
+  <div role="status">
+  {% for kind, text in get_flashed_messages(with_categories=true) %}<p class="notice {{ kind }}">{{ text }}</p>{% endfor %}
+  </div>
+  {% block main %}{% endblock %}
+</main>
+</body>
+</html>

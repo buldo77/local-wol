@@ -1,0 +1,9 @@
+{% extends 'base.html' %}{% from 'macros.html' import token with context %}
+{% block title %}Recovery codes{% endblock %}{% block width %}narrow{% endblock %}
+{% set nav = 'account' %}
+{% block main %}
+<h1>Save your recovery codes</h1>
+<p>Two-factor authentication is on. If you lose your phone, each of these codes lets you sign in once. They are shown only now.</p>
+<ul class="codes">{% for code in codes %}<li><code>{{ code }}</code></li>{% endfor %}</ul>
+<p><a class="button primary" href="{{ url_for('index') }}">I have saved them</a></p>
+{% endblock %}

@@ -1,0 +1,392 @@
+import io
+import os
+import re
+import socket
+import subprocess
+import sys
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pyotp
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parents[1]))
+from localwol import db, forms, net, telegram  # noqa: E402
+from localwol.config import Config  # noqa: E402
+from localwol.web import create_app  # noqa: E402
+
+PW = "correct horse battery"
+HOST = dict(name="PC", mac="00-11-22-AA-BB-CC", ip="", broadcast="", port="9", check_method="none")
+
+
+@pytest.fixture
+def app(tmp_path):
+    cfg = Config(data_dir=str(tmp_path), admin_password=PW, require_2fa=False, cookie_secure=False,
+                 background=False, tz_name="Europe/Rome", wake_timeout=2, trust_proxy=False)
+    app = create_app(cfg)
+    app.cfg, app.waker.poll = cfg, 0.1
+    with db.session(cfg.db_path) as c:
+        c.execute("UPDATE users SET must_change = 0")
+        for name in ("ann", "bob"):
+            db.create_user(c, name, PW)
+        c.execute("UPDATE users SET must_change = 0")
+    return app
+
+
+class Browser:
+    def __init__(self, app, name=None):
+        self.c = app.test_client()
+        if name:
+            assert self.login(name).status_code == 302
+
+    def get(self, url):
+        return self.c.get(url)
+
+    def post(self, url, follow=False, **data):
+        self.c.get("/login")
+        with self.c.session_transaction() as s:
+            if "csrf" not in s:
+                s["csrf"] = "t"
+            data["csrf"] = s["csrf"]
+        return self.c.post(url, data=data, follow_redirects=follow)
+
+    def login(self, name, password=PW):
+        return self.post("/login", username=name, password=password)
+
+
+def q(app, sql, *args):
+    with db.session(app.cfg.db_path) as c:
+        return [dict(r) for r in c.execute(sql, args).fetchall()]
+
+
+def finished(app, seconds=5):
+    end = time.time() + seconds
+    while time.time() < end:
+        logs = q(app, "SELECT * FROM wake_log ORDER BY id")
+        if logs and all(r["outcome"] != "pending" for r in logs):
+            return logs
+        time.sleep(0.05)
+    raise AssertionError("wake did not finish")
+
+
+def test_pages_render(app):
+    b = Browser(app, "local-admin")
+    b.post("/hosts/new", **HOST)
+    b.post("/schedules/new", host_id=1, kind="weekly", days="0", run_time="07:30")
+    for url in ("/", "/hosts/new", "/hosts/1", "/hosts/import", "/hosts.csv", "/schedules", "/schedules/new",
+                "/schedules/1", "/history", "/account", "/account/password", "/account/2fa", "/admin/users",
+                "/admin/settings", "/api/state", "/healthz"):
+        assert b.get(url).status_code == 200, url
+    assert b.get("/nope").status_code == 404
+
+
+def test_users_are_isolated(app):
+    ann, bob = Browser(app, "ann"), Browser(app, "bob")
+    ann.post("/hosts/new", **HOST)
+    ann.post("/schedules/new", host_id=1, kind="weekly", days="0", run_time="07:30")
+    for other in (bob, Browser(app, "local-admin")):
+        assert b"PC" not in other.get("/").data
+        assert other.get("/api/state").json == {}
+        assert other.get("/hosts/1").status_code == 404
+        for url in ("/hosts/1", "/hosts/1/wake", "/hosts/1/delete", "/schedules/1/toggle", "/schedules/1/delete"):
+            assert other.post(url, **HOST).status_code == 404, url
+        assert other.post("/schedules/new", host_id=1, kind="weekly", days="0",
+                          run_time="07:30").status_code == 404
+    assert bob.get("/admin/users").status_code == 403
+    assert bob.post("/admin/users/new", username="eve").status_code == 403
+    assert len(q(app, "SELECT * FROM hosts")) == 1
+
+
+def test_csrf_and_signed_out(app):
+    b = Browser(app, "ann")
+    assert b.c.post("/hosts/new", data=HOST).status_code == 400
+    assert app.test_client().get("/").location.endswith("/login")
+    assert app.test_client().get("/api/state").status_code == 401
+
+
+def test_login_throttle(app):
+    b = Browser(app)
+    for _ in range(5):
+        assert b.login("ann", "wrong").status_code == 401
+    assert b.login("ann").status_code == 429
+    assert Browser(app).login("bob").status_code == 302
+
+
+def test_first_access_and_2fa(app):
+    app.cfg.require_2fa = True
+    admin = Browser(app)
+    # The admin has no authenticator yet, so must enrol before anything else.
+    admin.login("local-admin")
+    assert admin.get("/").location.endswith("/account/2fa")
+    page = admin.get("/account/2fa").text
+    secret = re.search(r'class="secret">(\w+)<', page).group(1)
+    assert b"not valid" in admin.post("/account/2fa", follow=True, action="confirm", code="000000").data
+    done = admin.post("/account/2fa", action="confirm", code=pyotp.TOTP(secret).now()).text
+    recovery = re.findall(r"<code>(\w{5}-\w{5})</code>", done)
+    assert len(recovery) == 8
+    page = admin.post("/admin/users/new", username="carl").text
+    temp = re.search(r'class="secret">([\w-]+)<', page).group(1)
+
+    carl = Browser(app)
+    carl.login("carl", temp)
+    assert carl.get("/").location.endswith("/account/password")
+    carl.post("/account/password", current=temp, new=PW, repeat=PW)
+    assert carl.get("/").location.endswith("/account/2fa")
+
+    again = Browser(app)
+    assert again.login("local-admin").location.endswith("/login/code")
+    assert again.get("/").location.endswith("/login")
+    # Codes that were acceptable while enrolling cannot be used again; later ones work, once.
+    assert again.post("/login/code", code=pyotp.TOTP(secret).now()).status_code == 401
+    following = pyotp.TOTP(secret).at(time.time() + 30)
+    assert again.post("/login/code", code=following).status_code == 401
+    with db.session(app.cfg.db_path) as c:
+        c.execute("UPDATE users SET totp_last_step = totp_last_step - 1")
+    assert again.post("/login/code", code=following).status_code == 302
+    assert again.get("/").status_code == 200
+    for expected in (302, 401):
+        other = Browser(app)
+        other.login("local-admin")
+        assert other.post("/login/code", code=recovery[0]).status_code == expected
+
+
+def test_reset_signs_out(app):
+    admin, bob = Browser(app, "local-admin"), Browser(app, "bob")
+    uid = q(app, "SELECT id FROM users WHERE username = 'bob'")[0]["id"]
+    assert bob.get("/").status_code == 200
+    admin.post(f"/admin/users/{uid}/active")
+    assert bob.get("/").status_code == 302
+    assert bob.login("bob").status_code == 401
+    admin.post(f"/admin/users/{uid}/delete")
+    assert not q(app, "SELECT 1 FROM users WHERE id = ?", uid)
+    me = q(app, "SELECT id FROM users WHERE username = 'local-admin'")[0]["id"]
+    admin.post(f"/admin/users/{me}/delete")
+    assert q(app, "SELECT 1 FROM users WHERE id = ?", me)
+
+
+def test_real_packet(app):
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        sock.settimeout(3)
+        b = Browser(app, "ann")
+        # Loopback is refused by the form, so point the stored host at the listener directly.
+        assert b.post("/hosts/new", **{**HOST, "broadcast": "127.0.0.1"}).status_code == 422
+        b.post("/hosts/new", **{**HOST, "broadcast": ""})
+        with db.session(app.cfg.db_path) as c:
+            c.execute("UPDATE hosts SET broadcast = '127.0.0.1', port = ?", (sock.getsockname()[1],))
+        b.post("/hosts/1/wake")
+        assert sock.recv(200) == b"\xff" * 6 + bytes.fromhex("001122aabbcc") * 16
+    assert finished(app)[0]["outcome"] == "sent"
+
+
+def test_outcomes_and_notifications(app, monkeypatch):
+    messages, answers = [], iter([])
+    monkeypatch.setattr(telegram, "notify", lambda token, chat, text: messages.append((token, chat, text)))
+    monkeypatch.setattr(net, "send_magic", lambda *a: ["10.0.0.255"])
+    monkeypatch.setattr(net, "is_online", lambda *a: next(answers))
+    b = Browser(app, "ann")
+    b.post("/hosts/new", **{**HOST, "broadcast": "", "ip": "10.0.0.5", "check_method": "ping"})
+    with db.session(app.cfg.db_path) as c:
+        db.set_setting(c, "telegram_token", "T")
+        c.execute("UPDATE users SET telegram_chat_id = '42' WHERE username = 'ann'")
+    for sequence, outcome, count in (([False, False, True], "ok", 2), ([True], "ok", 1),
+                                     ([False] * 99, "ko", 2)):
+        messages.clear()
+        answers = iter(sequence)
+        b.post("/hosts/1/wake")
+        if len(sequence) > 1:
+            b.post("/hosts/1/wake")  # a second press while waking is ignored
+        assert finished(app)[-1]["outcome"] == outcome
+        time.sleep(0.1)
+        assert len(messages) == count and messages[-1][:2] == ("T", "42")
+        assert outcome.upper() in messages[-1][2]
+    assert len(q(app, "SELECT 1 FROM wake_log")) == 3
+
+
+def test_send_failure_is_ko(app, monkeypatch):
+    def fail(*_):
+        raise OSError("10.9.9.255: Network is unreachable")
+    monkeypatch.setattr(net, "send_magic", fail)
+    b = Browser(app, "ann")
+    b.post("/hosts/new", **{**HOST, "broadcast": ""})
+    b.post("/hosts/1/wake")
+    log = finished(app)[0]
+    assert log["outcome"] == "ko" and "unreachable" in log["detail"]
+
+
+def test_scheduler(app, monkeypatch):
+    started = []
+    monkeypatch.setattr(app.waker, "start", lambda conn, host, source: started.append(host["name"]))
+    b = Browser(app, "ann")
+    b.post("/hosts/new", **{**HOST, "broadcast": ""})
+    b.post("/schedules/new", host_id=1, kind="weekly", days="0", run_time="07:30")
+    tz = app.cfg.tz
+    monday = datetime(2030, 1, 7, 7, 30, 5, tzinfo=tz)
+    tick = app.scheduler.tick
+    tick(monday - timedelta(minutes=1)); tick(monday - timedelta(days=1)); assert not started
+    tick(monday); tick(monday + timedelta(seconds=10)); assert len(started) == 1
+    tick(monday + timedelta(days=7)); assert len(started) == 2
+    tick(monday + timedelta(days=14, minutes=6)); assert len(started) == 2  # too late: skipped
+    b.post("/schedules/new", host_id=1, kind="once", run_date="2030-02-01", run_time="10:00")
+    b.post("/schedules/new", host_id=1, kind="once", run_date="2030-02-02", run_time="10:00")
+    tick(datetime(2030, 2, 1, 10, 0, 3, tzinfo=tz)); assert len(started) == 3
+    tick(datetime(2030, 2, 1, 10, 0, 13, tzinfo=tz)); assert len(started) == 3
+    tick(datetime(2030, 2, 3, 12, 0, tzinfo=tz)); assert len(started) == 3
+    assert q(app, "SELECT detail FROM wake_log")[0]["detail"].startswith("Missed")
+    assert b.post("/schedules/new", host_id=1, kind="once", run_date="2020-01-01",
+                  run_time="10:00").status_code == 422
+
+
+def test_csv(app):
+    b = Browser(app, "ann")
+    good = "name;mac;ip;notes\r\n=PC;001122aabbcc;10.0.0.5;città\r\nNAS;00:11:22:aa:bb:cd;;\r\n"
+    send = lambda text: b.post("/hosts/import", follow=True, file=(io.BytesIO(text.encode()), "h.csv"))
+    assert b"2 added, 0 updated" in send(good).data
+    exported = b.get("/hosts.csv").text
+    assert "'=PC" in exported
+    assert b"0 added, 2 updated" in send(exported).data
+    assert {r["name"] for r in q(app, "SELECT name FROM hosts")} == {"=PC", "NAS"}
+    bad = send("name,mac\nOK,00:11:22:aa:bb:ff\nKO,zz\n")
+    assert b"line 3" in bad.data and len(q(app, "SELECT 1 FROM hosts")) == 2
+
+
+def test_csv_keeps_missing_columns(app):
+    b = Browser(app, "ann")
+    b.post("/hosts/new", **{**HOST, "ip": "10.0.0.5", "check_method": "tcp", "check_port": "22", "notes": "keep"})
+    b.post("/hosts/import", file=(io.BytesIO(b"name,mac\nPC2,001122AABBCC\n"), "h.csv"))
+    host = q(app, "SELECT * FROM hosts")[0]
+    assert (host["name"], host["ip"], host["check_port"], host["notes"]) == ("PC2", "10.0.0.5", 22, "keep")
+    b.post("/hosts/import", file=(io.BytesIO(b"name,mac,notes\nPC2,001122AABBCC,\n"), "h.csv"))
+    assert q(app, "SELECT notes FROM hosts")[0]["notes"] == ""
+
+
+def test_huge_numbers_are_not_found(app):
+    b, huge = Browser(app, "ann"), "9" * 25
+    for url in (f"/hosts/{huge}", f"/schedules/{huge}", f"/history?before=-{huge}"):
+        assert b.get(url).status_code == 404, url
+    assert b.post(f"/hosts/{huge}/wake").status_code == 404
+
+
+def test_abandoned_authenticator_change(app):
+    b = Browser(app, "ann")
+    secret = pyotp.random_base32()
+    with db.session(app.cfg.db_path) as c:
+        c.execute("UPDATE users SET totp_secret = ? WHERE username = 'ann'", (secret,))
+    b.post("/account/2fa", action="start", current=PW)
+    assert b"svg" in b.get("/account/2fa").data
+    b.login("ann")
+    b.post("/login/code", code=pyotp.TOTP(secret).now())
+    user = q(app, "SELECT * FROM users WHERE username = 'ann'")[0]
+    assert user["totp_secret"] == secret and user["totp_pending"] is None
+
+
+def test_notification_failure_keeps_result(app, monkeypatch):
+    def broken(*_):
+        raise RuntimeError("boom")
+    answers = iter([False, True])
+    monkeypatch.setattr(telegram, "notify", broken)
+    monkeypatch.setattr(net, "send_magic", lambda *a: ["10.0.0.255"])
+    monkeypatch.setattr(net, "is_online", lambda *a: next(answers))
+    b = Browser(app, "ann")
+    b.post("/hosts/new", **{**HOST, "ip": "10.0.0.5", "check_method": "ping"})
+    b.post("/hosts/1/wake")
+    assert finished(app)[0]["outcome"] == "ok"
+
+
+def test_data_from_first_version(tmp_path):
+    cfg = Config(data_dir=str(tmp_path), background=False)
+    db.init(cfg)
+    (tmp_path / "localwol.db").rename(tmp_path / "wolpanel.db")
+    with db.session(str(tmp_path / "wolpanel.db")) as c:
+        db.create_user(c, "old", PW)
+    db.init(cfg)
+    with db.session(cfg.db_path) as c:
+        assert c.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 2
+
+
+@pytest.mark.parametrize("start", [datetime(2027, 3, 27, 23, 0), datetime(2027, 10, 30, 22, 0)])
+def test_daylight_saving_runs_once(app, monkeypatch, start):
+    started = []
+    monkeypatch.setattr(app.waker, "start", lambda *_: started.append(1))
+    b = Browser(app, "ann")
+    b.post("/hosts/new", **HOST)
+    b.post("/schedules/new", host_id=1, kind="weekly", days="6", run_time="02:30")
+    for minute in range(12 * 60):
+        app.scheduler.tick((start.replace(tzinfo=timezone.utc) + timedelta(minutes=minute)).astimezone(app.cfg.tz))
+    assert len(started) == 1
+
+
+def test_status_is_on_right_after_wake(app, monkeypatch):
+    on = [False]
+    monkeypatch.setattr(net, "is_online", lambda *_: on[0])
+    monkeypatch.setattr(net, "send_magic", lambda *_: ["10.0.0.255"])
+    b = Browser(app, "ann")
+    b.post("/hosts/new", **{**HOST, "ip": "10.0.0.5", "check_method": "ping"})
+    assert b.get("/api/state").json["1"]["online"] is False
+    b.post("/hosts/1/wake")
+    time.sleep(0.2)
+    on[0] = True
+    finished(app)
+    assert b.get("/api/state").json["1"]["online"] is True
+
+
+def test_session_expires(app):
+    b = Browser(app, "ann")
+    assert b.get("/").status_code == 200
+    with b.c.session_transaction() as s:
+        s["since"] -= app.cfg.session_hours * 3600
+    assert b.get("/api/state").status_code == 401
+    # A button pressed on a page left open leads to the sign-in page.
+    assert b.c.post("/hosts/1/wake").location.endswith("/login")
+    assert b.c.post("/hosts/1/wake", headers={"Accept": "application/json"}).status_code == 401
+
+
+def test_stop_request_is_obeyed(tmp_path):
+    env = {**os.environ, "DATA_DIR": str(tmp_path), "PORT": "18099", "PYTHONUNBUFFERED": "1"}
+    process = subprocess.Popen([sys.executable, "-m", "localwol"], env=env, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, text=True, cwd=Path(__file__).parents[1])
+    while "Serving" not in process.stdout.readline():
+        assert process.poll() is None
+    process.terminate()
+    assert process.wait(timeout=3) == 0
+    process.stdout.close()
+
+
+@pytest.mark.parametrize("value, expected", [(None, "local-admin"), ("", "local-admin"), (" boss ", "boss")])
+def test_first_administrator_name(tmp_path, monkeypatch, value, expected):
+    monkeypatch.delenv("ADMIN_USERNAME", raising=False)
+    if value is not None:
+        monkeypatch.setenv("ADMIN_USERNAME", value)
+    cfg = Config(data_dir=str(tmp_path), background=False)
+    db.init(cfg)
+    db.init(cfg)  # a restart must not add another account
+    with db.session(cfg.db_path) as c:
+        assert [tuple(r) for r in c.execute("SELECT username, is_admin FROM users")] == [(expected, 1)]
+
+
+def test_validation():
+    for change in ({"mac": "ff:ff:ff:ff:ff:ff"}, {"mac": "01:00:5e:00:00:01"}, {"port": "0"}, {"port": "٣"},
+                   {"ip": "1.2.3"}, {"check_method": "ping"}, {"check_method": "tcp", "ip": "10.0.0.1"}, {"name": ""}):
+        with pytest.raises(forms.Invalid):
+            forms.host({**HOST, "broadcast": "", **change})
+
+
+def test_telegram_link(app, monkeypatch):
+    def api(token, method, **params):
+        if method == "getMe":
+            return {"username": "my_bot"}
+        if method == "getUpdates":
+            code = q(app, "SELECT telegram_code FROM users WHERE username = 'ann'")[0]["telegram_code"]
+            return [{"message": {"text": f"/start {code}", "chat": {"id": 7, "type": "private"}}}]
+    monkeypatch.setattr(telegram, "call", api)
+    token = "123456:" + "a" * 35
+    Browser(app, "local-admin").post("/admin/settings", token=token)
+    ann, bob = Browser(app, "ann"), Browser(app, "bob")
+    for b in (ann, bob):
+        b.post("/account/telegram", action="start")
+        assert b"t.me/my_bot" in b.get("/account").data
+        b.post("/account/telegram", action="finish")
+    chats = {r["username"]: r["telegram_chat_id"] for r in q(app, "SELECT * FROM users")}
+    assert chats["ann"] == "7" and chats["bob"] is None
+    assert token not in Browser(app, "local-admin").get("/admin/settings").text
