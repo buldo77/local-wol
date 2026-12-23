@@ -1,0 +1,29 @@
+# Local-WoL on the network of the NAS itself: https://<address of the NAS>:8443
+# Useful to wake every VLAN the NAS is attached to without adding addresses.
+services:
+  local-wol:
+    image: ghcr.io/buldo77/local-wol:latest
+    container_name: local-wol
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      TZ: Europe/Rome
+      PORT: "8443"                # must be free on the NAS
+      # Behind an HTTPS reverse proxy use instead: HTTPS "false", BIND_ADDRESS 127.0.0.1, TRUST_PROXY "true"
+      ADMIN_USERNAME: local-admin
+      # Used only at the first start. If empty, a temporary password is written to the container log.
+      ADMIN_PASSWORD: ""
+      REQUIRE_2FA: "true"
+      WAKE_TIMEOUT_SECONDS: "180"
+      LOG_RETENTION_DAYS: "365"
+    volumes:
+      - /share/Container/local-wol:/data
+    mem_limit: 512m
+    mem_reservation: 128m
+    cpus: 1.0
+    pids_limit: 200
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, SETUID, SETGID, NET_RAW]   # NET_RAW is for ping
+    logging:
+      driver: json-file
+      options: {max-size: 5m, max-file: "3"}

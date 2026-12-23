@@ -15,7 +15,7 @@
   </fieldset>
   <details {% if item.broadcast or item.port|string != '9' %}open{% endif %}><summary>Network options</summary>
     <label>Broadcast address <input name="broadcast" value="{{ item.broadcast or '' }}" list="networks" inputmode="decimal" placeholder="Automatic">
-      <small>Leave empty to send on every network the NAS is attached to{% if networks %}: {% for n in networks %}{{ n.network }}{{ ', ' if not loop.last }}{% endfor %}{% endif %}. For a VLAN behind the router, enter its broadcast address.</small></label>
+      <small>Leave empty to send on every network Local-WoL is attached to{% if networks %}: {% for n in networks %}{{ n.network }}{{ ', ' if not loop.last }}{% endfor %}{% endif %}. For a VLAN behind the router, enter its broadcast address.</small></label>
     <datalist id="networks">{% for n in networks %}<option value="{{ n.broadcast }}">{{ n.interface }}</option>{% endfor %}</datalist>
     <label>WoL port <input name="port" value="{{ item.port }}" inputmode="numeric" maxlength="5"></label>
   </details>

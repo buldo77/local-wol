@@ -430,7 +430,7 @@ def create_app(cfg):
     def routed_warning(item):
         networks = net.attached_networks(cfg.interfaces)
         if item["ip"] and networks and not item["broadcast"] and not net.is_attached(item["ip"], networks):
-            flash(f"{item['name']} is on a network the NAS is not attached to, so the packet will not reach it. "
+            flash(f"{item['name']} is on a network Local-WoL is not attached to, so the packet will not reach it. "
                   "Enter the broadcast address of that network and allow it on the router.", "warn")
 
     def save_host(values, host_id=None):

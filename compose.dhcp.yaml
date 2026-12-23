@@ -1,0 +1,41 @@
+# Local-WoL with an address assigned by your DHCP server.
+# Reserve an address on the router for the MAC below: the container log shows the one in use.
+services:
+  local-wol:
+    image: ghcr.io/buldo77/local-wol:latest
+    container_name: local-wol
+    networks:
+      lan:
+        mac_address: 02:57:4f:4c:00:01  # fixed, so that the router can reserve the address
+    restart: unless-stopped
+    environment:
+      TZ: Europe/Rome
+      PORT: "443"
+      HTTP_REDIRECT_PORT: "80"
+      TLS_NAMES: ""               # optional DNS names for the certificate, e.g. wol.home.lan
+      ADMIN_USERNAME: local-admin
+      # Used only at the first start. If empty, a temporary password is written to the container log.
+      ADMIN_PASSWORD: ""
+      REQUIRE_2FA: "true"
+      WAKE_TIMEOUT_SECONDS: "180"
+      LOG_RETENTION_DAYS: "365"
+    volumes:
+      - /share/Container/local-wol:/data
+    mem_limit: 512m
+    mem_reservation: 128m
+    cpus: 1.0
+    pids_limit: 200
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, SETUID, SETGID, NET_RAW]   # NET_RAW is for ping
+    logging:
+      driver: json-file
+      options: {max-size: 5m, max-file: "3"}
+networks:
+  lan:
+    driver: qnet
+    driver_opts:
+      iface: eth0                       # EDIT: network adapter of the NAS (eth0, br0, bond0...)
+    ipam:
+      driver: qnet
+      options:
+        iface: eth0                     # EDIT: the same adapter

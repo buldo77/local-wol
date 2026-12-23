@@ -2,9 +2,11 @@ import io
 import os
 import re
 import socket
+import ssl
 import subprocess
 import sys
 import time
+import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -12,7 +14,7 @@ import pyotp
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
-from localwol import db, forms, net, telegram  # noqa: E402
+from localwol import db, forms, net, telegram, tls  # noqa: E402
 from localwol.config import Config  # noqa: E402
 from localwol.web import create_app  # noqa: E402
 
@@ -342,12 +344,26 @@ def test_session_expires(app):
     assert b.c.post("/hosts/1/wake", headers={"Accept": "application/json"}).status_code == 401
 
 
-def test_stop_request_is_obeyed(tmp_path):
-    env = {**os.environ, "DATA_DIR": str(tmp_path), "PORT": "18099", "PYTHONUNBUFFERED": "1"}
+def test_https_and_stop(tmp_path):
+    env = {**os.environ, "DATA_DIR": str(tmp_path), "PORT": "18099", "HTTP_REDIRECT_PORT": "18098",
+           "PYTHONUNBUFFERED": "1"}
     process = subprocess.Popen([sys.executable, "-m", "localwol"], env=env, stdout=subprocess.PIPE,
                                stderr=subprocess.STDOUT, text=True, cwd=Path(__file__).parents[1])
-    while "Serving" not in process.stdout.readline():
+    while "Booting worker" not in process.stdout.readline():
         assert process.poll() is None
+    context = ssl.create_default_context(cafile=tmp_path / "tls" / "generated.crt")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),
+                                         urllib.request.HTTPSHandler(context=context))
+    for _ in range(50):
+        try:
+            # The generated certificate is valid for the address, and http leads to https.
+            answer = opener.open("http://127.0.0.1:18098/", timeout=5)
+            break
+        except OSError:
+            time.sleep(0.1)
+    assert answer.url == "https://127.0.0.1:18099/login"
+    assert subprocess.run([sys.executable, "-m", "localwol.healthcheck"], env=env,
+                          cwd=Path(__file__).parents[1]).returncode == 0
     process.terminate()
     assert process.wait(timeout=3) == 0
     process.stdout.close()
@@ -363,6 +379,20 @@ def test_first_administrator_name(tmp_path, monkeypatch, value, expected):
     db.init(cfg)  # a restart must not add another account
     with db.session(cfg.db_path) as c:
         assert [tuple(r) for r in c.execute("SELECT username, is_admin FROM users")] == [(expected, 1)]
+
+
+def test_certificate_is_kept_until_addresses_change(tmp_path):
+    read = lambda: (tmp_path / "tls" / "generated.crt").read_text()
+    tls.files(str(tmp_path), ["192.168.1.50"], "wol.lan")
+    first = read()
+    tls.files(str(tmp_path), ["192.168.1.50"], "wol.lan")
+    assert read() == first
+    tls.files(str(tmp_path), ["192.168.1.51"], "wol.lan")
+    assert read() != first
+    assert (tmp_path / "tls" / "generated.key").stat().st_mode & 0o077 == 0
+    for name in ("custom.crt", "custom.key"):
+        (tmp_path / "tls" / name).write_text("x")
+    assert tls.files(str(tmp_path), [])[0].endswith("custom.crt")
 
 
 def test_validation():

@@ -28,7 +28,7 @@ def magic_packet(mac):
 
 
 def attached_networks(only=""):
-    """IPv4 networks directly attached to this machine (the NAS, with host networking)."""
+    """IPv4 networks directly attached to the container (or to the NAS, with host networking)."""
     wanted = {name.strip() for name in only.split(",") if name.strip()}
     stats = psutil.net_if_stats()
     found = []

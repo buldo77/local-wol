@@ -1,0 +1,5 @@
+*
+!localwol
+!requirements.txt
+!docker-entrypoint.sh
+**/__pycache__

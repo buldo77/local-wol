@@ -12,11 +12,11 @@
 </form>
 {% if bot %}<form method="post" class="after" data-confirm="Remove the bot? All users stop receiving notifications.">{{ token() }}<button class="danger" name="action" value="remove">Remove bot</button></form>{% endif %}
 </section>
-<section><h2>Networks the NAS can wake directly</h2>
+<section><h2>Networks Local-WoL can wake directly</h2>
 {% if networks %}
-<ul class="list">{% for n in networks %}<li><div class="who"><strong>{{ n.network }}</strong><span>{{ n.interface }}, NAS address {{ n.address }}</span></div><div class="address"><span>Broadcast</span><span>{{ n.broadcast }}</span></div></li>{% endfor %}</ul>
-<p class="aside">If your LAN is missing, the container is not using the host network.</p>
-{% else %}<p class="notice error">No network found. The container must run with <code>network_mode: host</code>.</p>{% endif %}
+<ul class="list">{% for n in networks %}<li><div class="who"><strong>{{ n.network }}</strong><span>{{ n.interface }}, address {{ n.address }}</span></div><div class="address"><span>Broadcast</span><span>{{ n.broadcast }}</span></div></li>{% endfor %}</ul>
+<p class="aside">If your LAN is missing and you only see an address like 172.x.x.x, the container is on the NAT network and cannot wake anything: connect it to the LAN.</p>
+{% else %}<p class="notice error">No network found. Connect the container to the LAN with a bridge (qnet) network.</p>{% endif %}
 {% if not ping_works %}<p class="notice error">Ping does not work in this container, so hosts checked with ping always look off. Add the <code>NET_RAW</code> capability, or check a TCP port instead.</p>{% endif %}
 </section>
 <p class="aside">Local-WoL {{ version }}</p>
