@@ -26,7 +26,7 @@ docker push ghcr.io/TUO_UTENTE/local-wol:latest
 
 3. Modifica le righe `EDIT`: IP libero, scheda di rete del NAS, subnet e gateway.
 4. In Container Station apri *Applications > Create*, incolla il contenuto e crea l'applicazione.
-5. Il log del container riporta l'indirizzo da aprire e la password temporanea di `local-admin`.
+5. Il log del container riporta l'indirizzo da aprire e la password temporanea di `local-admin`. La password compare **solo al primo avvio con la cartella dati vuota**: ricreare il container o riscaricare l'immagine non la fa ricomparire. In quel caso il log elenca gli amministratori esistenti; usa il comando di ripristino descritto in *Manutenzione*.
 
 **Quale scheda di rete?** La stessa usata dalle altre applicazioni in bridge. In SSH, `ip -4 addr` mostra quale interfaccia ha l'IP del NAS (`eth0`, `br0`, `bond0`, `qvs0`...); `docker network ls` mostra le reti `qnet` già create, che di solito contengono il nome della scheda. Se la creazione segnala una rete già esistente o sovrapposta, riusa quella esistente:
 
@@ -104,10 +104,13 @@ Arriva un messaggio all'invio e uno con l'esito. Se l'host è già acceso o non 
 - **Aggiornamento**: pubblica la nuova immagine, scaricala dal NAS e ricrea l'applicazione. I dati restano nella cartella.
 - **Passaggio da WoL Panel 1.0.0**: elimina la vecchia applicazione da Container Station, rinomina la cartella dati `wol-panel` in `local-wol` e crea quella nuova. Utenti, host e storico restano. Gli utenti dovranno solo accedere di nuovo.
 - **Backup**: ferma il container e copia la cartella `local-wol`. Contiene la chiave HTTPS, il token Telegram e i segreti TOTP in chiaro: trattala come riservata.
-- **Amministratore bloccato fuori** (password o telefono persi):
+- **Password temporanea non visibile, o amministratore bloccato fuori** (password o telefono persi): collegati al NAS in SSH ed esegui
 
   ```sh
+  docker exec local-wol python -m localwol.cli list-users
   docker exec local-wol python -m localwol.cli reset-user local-admin
   ```
 
+  Il primo comando elenca gli account. Il secondo stampa una nuova password temporanea e toglie la 2FA, che verrà configurata di nuovo all'accesso. Un account creato da una versione precedente alla 1.1.2 si chiama `admin`.
+- **Ripartire da zero** (si perdono utenti, host e storico): elimina l'applicazione, svuota la cartella `local-wol` e crea di nuovo l'applicazione.
 - **Test**: `pip install -r requirements.txt pytest && python -m pytest`

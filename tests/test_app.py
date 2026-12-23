@@ -395,6 +395,35 @@ def test_certificate_is_kept_until_addresses_change(tmp_path):
     assert tls.files(str(tmp_path), [])[0].endswith("custom.crt")
 
 
+def test_second_start_explains_missing_password(tmp_path, capsys):
+    cfg = Config(data_dir=str(tmp_path), background=False)
+    db.init(cfg)
+    assert "Temporary password" in capsys.readouterr().out
+    db.init(cfg)
+    out = capsys.readouterr().out
+    assert "Temporary password" not in out and "Administrators: local-admin" in out and "reset-user" in out
+
+
+def test_reset_command(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    from localwol import cli
+    assert cli.main(["reset-user", "local-admin"]) == 1  # no data yet
+    cfg = Config(data_dir=str(tmp_path), background=False)
+    db.init(cfg)
+    with db.session(cfg.db_path) as c:
+        c.execute("UPDATE users SET totp_secret = 'X', must_change = 0")
+    capsys.readouterr()
+    assert cli.main(["reset-user", "admin"]) == 1
+    assert "local-admin (administrator)" in capsys.readouterr().out
+    assert cli.main(["reset-user", "local-admin"]) == 0
+    password = re.search(r"local-admin: (\S+)", capsys.readouterr().out).group(1)
+    with db.session(cfg.db_path) as c:
+        user = c.execute("SELECT * FROM users").fetchone()
+    assert user["totp_secret"] is None and user["must_change"] == 1
+    app = create_app(Config(data_dir=str(tmp_path), background=False, cookie_secure=False))
+    assert Browser(app).login("local-admin", password).status_code == 302
+
+
 def test_validation():
     for change in ({"mac": "ff:ff:ff:ff:ff:ff"}, {"mac": "01:00:5e:00:00:01"}, {"port": "0"}, {"port": "٣"},
                    {"ip": "1.2.3"}, {"check_method": "ping"}, {"check_method": "tcp", "ip": "10.0.0.1"}, {"name": ""}):

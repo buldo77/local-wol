@@ -161,3 +161,9 @@ def init(cfg):
             print(f"Administrator account '{cfg.admin_username}' created.", flush=True)
             if not cfg.admin_password:
                 print(f"Temporary password: {password}  (you will be asked to change it)", flush=True)
+        else:
+            admins = [r[0] for r in conn.execute(
+                "SELECT username FROM users WHERE is_admin = 1 AND is_active = 1 ORDER BY username")]
+            print(f"Accounts already exist in {cfg.data_dir}, so no temporary password is shown. "
+                  f"Administrators: {', '.join(admins) or 'none active'}. To set a new password: "
+                  "docker exec local-wol python -m localwol.cli reset-user NAME", flush=True)
