@@ -20,6 +20,7 @@ from .wake import Scheduler, Waker
 DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 PUBLIC = {"static", "healthz", "login", "login_code"}
 MIN_PASSWORD = 10
+CLOCK_SEARCH = 40  # steps of 30 s: clocks up to 20 minutes apart are recognised
 PAGE = 50
 
 
@@ -230,14 +231,33 @@ def create_app(cfg):
             return redirect(url_for("login_code"))
         return sign_in(user)
 
+    def code_step(secret, code, window):
+        """The 30-second step whose code this is, searching `window` steps around now, or None."""
+        totp, now = pyotp.TOTP(secret), int(time.time()) // 30
+        if not re.fullmatch(r"[0-9]{6}", code):
+            return None
+        for offset in sorted(range(-window, window + 1), key=abs):
+            if hmac.compare_digest(totp.generate_otp(now + offset), code):
+                return now + offset
+        return None
+
+    def wrong_code_message(secret, code):
+        """Tell apart a mistyped code from a clock that is off, which no retry can fix."""
+        step = code_step(secret, code, CLOCK_SEARCH)
+        if step is None:
+            return "That code is not valid. Enter the code shown now for Local-WoL and your user name."
+        minutes = max(1, round(abs(step - int(time.time()) // 30) * 30 / 60))
+        side = "behind" if step > int(time.time()) // 30 else "ahead of"
+        return (f"The code is right, but the clock of the NAS is about {minutes} minute"
+                f"{'s' if minutes > 1 else ''} {side} the clock of your phone. Correct the time "
+                "(on the NAS: Control Panel, System, Time; set it to synchronize automatically) and try again.")
+
     def use_totp(user, code):
-        """Accept a current code once; the neighbouring steps absorb clock drift."""
-        totp, now = pyotp.TOTP(user["totp_secret"]), int(time.time()) // 30
-        for step in (now, now - 1, now + 1):
-            if hmac.compare_digest(totp.generate_otp(step), code):
-                return run("UPDATE users SET totp_last_step = ? WHERE id = ? AND totp_last_step < ?",
-                           step, user["id"], step).rowcount == 1
-        return False
+        """Accept a current code once; the neighbouring steps absorb a small clock drift."""
+        step = code_step(user["totp_secret"], code, 1)
+        return step is not None and run(
+            "UPDATE users SET totp_last_step = ? WHERE id = ? AND totp_last_step < ?",
+            step, user["id"], step).rowcount == 1
 
     def use_recovery(user, code):
         for item in rows("SELECT * FROM recovery_codes WHERE user_id = ?", user["id"]):
@@ -263,7 +283,12 @@ def create_app(cfg):
             len(code) == 10 and use_recovery(user, code))
         if not accepted:
             throttle.fail(key)
-            flash("That code is not valid. Wait for the next one and check the time on your phone.", "error")
+            if len(code) == 10:
+                flash("That recovery code is not valid, or it was already used.", "error")
+            elif code_step(user["totp_secret"], code, 1) is not None:
+                flash("This code was already used. Wait for the next one.", "error")
+            else:
+                flash(wrong_code_message(user["totp_secret"], code), "error")
             return render_template("login_code.html"), 401
         throttle.clear(key)
         return sign_in(user)
@@ -323,19 +348,19 @@ def create_app(cfg):
             elif action == "confirm" and user["totp_pending"]:
                 code = re.sub(r"\s", "", request.form.get("code", ""))
                 key = ("code", user["id"])
+                step = code_step(user["totp_pending"], code, 1)
                 if throttle.blocked({key: 8}):
                     flash("Too many wrong codes. Wait 15 minutes and try again.", "error")
-                elif not pyotp.TOTP(user["totp_pending"]).verify(code, valid_window=1):
+                elif step is None:
                     throttle.fail(key)
-                    flash("That code is not valid. Wait for the next one and check the time on your phone.",
-                          "error")
+                    flash(wrong_code_message(user["totp_pending"], code), "error")
                 else:
                     codes = [secrets.token_hex(5) for _ in range(8)]
                     hashes = [generate_password_hash(c) for c in codes]
                     with db.transaction(conn()):
                         run("UPDATE users SET totp_secret = totp_pending, totp_pending = NULL, "
                             "totp_last_step = ?, session_version = session_version + 1 WHERE id = ?",
-                            int(time.time()) // 30 + 1, user["id"])
+                            step, user["id"])
                         run("DELETE FROM recovery_codes WHERE user_id = ?", user["id"])
                         conn().executemany("INSERT INTO recovery_codes (user_id, code_hash) VALUES (?, ?)",
                                            [(user["id"], h) for h in hashes])
@@ -344,13 +369,16 @@ def create_app(cfg):
                     return render_template("recovery.html", codes=[f"{c[:5]}-{c[5:]}" for c in codes])
             return redirect(url_for("two_factor"))
         if not user["totp_secret"] and not user["totp_pending"]:
-            run("UPDATE users SET totp_pending = ? WHERE id = ?", pyotp.random_base32(), user["id"])
+            # Only if still empty: two pages opened together must show the same key.
+            run("UPDATE users SET totp_pending = ? WHERE id = ? AND totp_pending IS NULL",
+                pyotp.random_base32(), user["id"])
             user = one("SELECT * FROM users WHERE id = ?", user["id"])
         qr = None
         if user["totp_pending"]:
             uri = pyotp.TOTP(user["totp_pending"]).provisioning_uri(user["username"], issuer_name="Local-WoL")
             qr = segno.make(uri, error="m").svg_data_uri(scale=5, border=3, light="#fff")
-        return render_template("two_factor.html", qr=qr, secret=user["totp_pending"])
+        return render_template("two_factor.html", qr=qr, secret=user["totp_pending"],
+                               clock=datetime.now(cfg.tz).strftime("%H:%M:%S"))
 
     @app.get("/account")
     def account():

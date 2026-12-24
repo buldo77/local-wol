@@ -139,12 +139,9 @@ def test_first_access_and_2fa(app):
     again = Browser(app)
     assert again.login("local-admin").location.endswith("/login/code")
     assert again.get("/").location.endswith("/login")
-    # Codes that were acceptable while enrolling cannot be used again; later ones work, once.
+    # The code used to enrol cannot be used again; the next one works at once, and only once.
     assert again.post("/login/code", code=pyotp.TOTP(secret).now()).status_code == 401
     following = pyotp.TOTP(secret).at(time.time() + 30)
-    assert again.post("/login/code", code=following).status_code == 401
-    with db.session(app.cfg.db_path) as c:
-        c.execute("UPDATE users SET totp_last_step = totp_last_step - 1")
     assert again.post("/login/code", code=following).status_code == 302
     assert again.get("/").status_code == 200
     for expected in (302, 401):
@@ -422,6 +419,32 @@ def test_reset_command(tmp_path, monkeypatch, capsys):
     assert user["totp_secret"] is None and user["must_change"] == 1
     app = create_app(Config(data_dir=str(tmp_path), background=False, cookie_secure=False))
     assert Browser(app).login("local-admin", password).status_code == 302
+
+
+def test_sign_in_right_after_enrolling(app):
+    app.cfg.require_2fa = True
+    b = Browser(app)
+    b.login("ann")
+    secret = re.search(r'class="secret">(\w+)<', b.get("/account/2fa").text).group(1)
+    # A second page opened at the same time shows the same key.
+    assert secret in Browser(app, "ann").get("/account/2fa").text
+    b.post("/account/2fa", action="confirm", code=pyotp.TOTP(secret).now())
+    again = Browser(app)
+    again.login("ann")
+    assert b"already used" in again.post("/login/code", follow=True, code=pyotp.TOTP(secret).now()).data
+    assert again.post("/login/code", code=pyotp.TOTP(secret).at(time.time() + 30)).status_code == 302
+
+
+@pytest.mark.parametrize("shift, words", [(300, "behind"), (-300, "ahead of")])
+def test_clock_difference_is_explained(app, shift, words):
+    app.cfg.require_2fa = True
+    b = Browser(app)
+    b.login("bob")
+    secret = re.search(r'class="secret">(\w+)<', b.get("/account/2fa").text).group(1)
+    page = b.post("/account/2fa", follow=True, action="confirm", code=pyotp.TOTP(secret).at(time.time() + shift))
+    assert f"about 5 minutes {words}".encode() in page.data
+    assert q(app, "SELECT totp_secret FROM users WHERE username = 'bob'")[0]["totp_secret"] is None
+    assert secret in page.text  # the same key: the code in the app stays valid once the time is fixed
 
 
 def test_validation():
