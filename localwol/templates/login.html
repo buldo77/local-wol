@@ -1,11 +1,15 @@
-{% extends 'base.html' %}{% from 'macros.html' import token with context %}
-{% block title %}Sign in{% endblock %}{% block width %}narrow{% endblock %}
+{% extends 'base.html' %}{% from 'macros.html' import token, field, group, tip_button, tip_text with context %}
+{% block title %}{{ _('Sign in') }}{% endblock %}{% block width %}narrow{% endblock %}
 {% block main %}
-<h1>Sign in</h1>
-{% if cfg.cookie_secure %}<p class="notice error" id="needs-https" hidden>Open this page with https://. Over http:// the browser does not keep you signed in.</p>{% endif %}
+<h1>{{ _('Sign in') }}</h1>
+{% if cfg.cookie_secure %}<p class="notice error" id="needs-https" hidden>{{ _('Open this page with https://. Over http:// the browser does not keep you signed in.') }}</p>{% endif %}
 <form method="post" class="stack">{{ token() }}
-  <label>Username <input name="username" value="{{ username or '' }}" autocomplete="username" autocapitalize="none" required autofocus></label>
-  <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
-  <button class="primary">Sign in</button>
+  {% call field('username', _('Username'), _('The name the administrator created for you. Upper and lower case count as the same letter.')) %}
+  <input id="f-username" aria-describedby="help-username" name="username" value="{{ username or '' }}" autocomplete="username" autocapitalize="none" required autofocus>
+  {% endcall %}
+  {% call field('password', _('Password'), _('After 5 wrong passwords in 15 minutes, signing in to this account is blocked for 15 minutes. If you forgot it, ask an administrator to reset it.')) %}
+  <input id="f-password" aria-describedby="help-password" name="password" type="password" autocomplete="current-password" required>
+  {% endcall %}
+  <button class="primary">{{ _('Sign in') }}</button>
 </form>
 {% endblock %}

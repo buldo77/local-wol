@@ -1,14 +1,16 @@
-{% extends 'base.html' %}{% from 'macros.html' import token with context %}
-{% block title %}Import hosts{% endblock %}{% block width %}narrow{% endblock %}
+{% extends 'base.html' %}{% from 'macros.html' import token, field, group, tip_button, tip_text with context %}
+{% block title %}{{ _('Import hosts') }}{% endblock %}{% block width %}narrow{% endblock %}
 {% set nav = 'index' %}
 {% block main %}
-<h1>Import hosts</h1>
-<p>Choose a CSV file whose first line has these column names. Only <code>name</code> and <code>mac</code> are required.</p>
+<h1>{{ _('Import hosts') }}</h1>
+<p>{{ rich('Choose a CSV file whose first line has these column names. Only <code>name</code> and <code>mac</code> are required. The <code>ip</code> column also accepts a host name.') }}</p>
 <pre>{{ fields|join(',') }}
-Office PC,00:11:22:aa:bb:cc,192.168.1.20,,9,tcp,3389,Desk by the window</pre>
-<p>A host whose MAC address you already have is updated; columns missing from the file keep their value. If any line is wrong, nothing is imported.</p>
+{{ _('Office PC') }},00:11:22:aa:bb:cc,192.168.1.20,,9,tcp,3389,{{ _('Desk by the window') }}</pre>
+<p>{{ _('A host whose MAC address you already have is updated; columns missing from the file keep their value. If any line is wrong, nothing is imported.') }}</p>
 <form method="post" enctype="multipart/form-data" class="stack">{{ token() }}
-  <label>CSV file <input type="file" name="file" accept=".csv,text/csv" required></label>
-  <div class="actions"><button class="primary">Import hosts</button><a class="button" href="{{ url_for('index') }}">Cancel</a></div>
+  {% call field('file', _('CSV file'), _('A file exported from Local-WoL or made with a spreadsheet and saved as CSV. Comma, semicolon and tab separators are all recognised. Up to 1 MB and 1000 hosts.')) %}
+  <input id="f-file" aria-describedby="help-file" type="file" name="file" accept=".csv,text/csv" required>
+  {% endcall %}
+  <div class="actions"><button class="primary">{{ _('Import hosts') }}</button><a class="button" href="{{ url_for('index') }}">{{ _('Cancel') }}</a></div>
 </form>
 {% endblock %}

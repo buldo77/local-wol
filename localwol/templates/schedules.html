@@ -1,24 +1,24 @@
 {% extends 'base.html' %}{% from 'macros.html' import token with context %}
-{% block title %}Schedules{% endblock %}
+{% block title %}{{ _('Schedules') }}{% endblock %}
 {% set nav = 'schedules' %}
 {% block main %}
-<div class="head"><h1>Schedules</h1>{% if has_hosts %}<div class="actions"><a class="button primary" href="{{ url_for('edit_schedule') }}">Add schedule</a></div>{% endif %}</div>
+<div class="head"><h1>{{ _('Schedules') }}</h1>{% if has_hosts %}<div class="actions"><a class="button primary" href="{{ url_for('edit_schedule') }}">{{ _('Add schedule') }}</a></div>{% endif %}</div>
 {% if items %}
 <ul class="list">
   {% for s in items %}
   <li class="{{ '' if s.enabled else 'off' }}">
     <span class="time">{{ s.run_time }}</span>
     <div class="who"><a href="{{ url_for('edit_schedule', item_id=s.id) }}">{{ s.host_name }}</a>
-      <span>{% if s.kind == 'once' %}{{ s.run_date|day }}{% elif s.days == '0123456' %}Every day{% elif s.days == '01234' %}Monday to Friday{% else %}{% for d in s.days %}{{ DAYS[d|int] }}{{ ', ' if not loop.last }}{% endfor %}{% endif %}{% if not s.enabled %} (off){% endif %}</span></div>
+      <span>{% if s.kind == 'once' %}{{ s.run_date|day }}{% elif s.days == '0123456' %}{{ _('Every day') }}{% elif s.days == '01234' %}{{ _('Monday to Friday') }}{% else %}{% for d in s.days %}{{ DAYS[d|int] }}{{ ', ' if not loop.last }}{% endfor %}{% endif %}{% if not s.enabled %} {{ _('(off)') }}{% endif %}</span></div>
     <div class="actions">
-      <form method="post" action="{{ url_for('toggle_schedule', item_id=s.id) }}">{{ token() }}<button>{{ 'Turn off' if s.enabled else 'Turn on' }}</button></form>
-      <form method="post" action="{{ url_for('delete_schedule', item_id=s.id) }}" data-confirm="Delete this schedule?">{{ token() }}<button class="danger">Delete</button></form>
+      <form method="post" action="{{ url_for('toggle_schedule', item_id=s.id) }}">{{ token() }}<button>{{ _('Turn off') if s.enabled else _('Turn on') }}</button></form>
+      <form method="post" action="{{ url_for('delete_schedule', item_id=s.id) }}" data-confirm="{{ _('Delete this schedule?') }}">{{ token() }}<button class="danger">{{ _('Delete') }}</button></form>
     </div>
   </li>
   {% endfor %}
 </ul>
 {% else %}
-<div class="empty"><p>{% if has_hosts %}No schedules yet. Add one to wake a host at a set time.{% else %}Add a host first, then you can schedule when to wake it.{% endif %}</p></div>
+<div class="empty"><p>{% if has_hosts %}{{ _('No schedules yet. Add one to wake a host at a set time.') }}{% else %}{{ _('Add a host first, then you can schedule when to wake it.') }}{% endif %}</p></div>
 {% endif %}
-<p class="aside">Times are in {{ cfg.tz_name }}, where it is now {{ now }}.</p>
+<p class="aside">{{ _('Times are in the {zone} time zone, where it is now {now}.', zone=cfg.tz_name, now=now) }}</p>
 {% endblock %}

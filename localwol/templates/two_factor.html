@@ -1,26 +1,30 @@
-{% extends 'base.html' %}{% from 'macros.html' import token with context %}
-{% block title %}Two-factor authentication{% endblock %}{% block width %}narrow{% endblock %}
+{% extends 'base.html' %}{% from 'macros.html' import token, field, group, tip_button, tip_text with context %}
+{% block title %}{{ _('Two-factor authentication') }}{% endblock %}{% block width %}narrow{% endblock %}
 {% set nav = 'account' %}
 {% block main %}
-<h1>Two-factor authentication</h1>
+<h1>{{ _('Two-factor authentication') }}</h1>
 {% if qr %}
-<p>Signed in as <strong>{{ user.username }}</strong>. In the authenticator app this account appears as Local-WoL ({{ user.username }}).</p>
+<p>{{ rich('Signed in as <strong>{name}</strong>. In the authenticator app this account appears as Local-WoL ({name}).', name=user.username) }}</p>
 <ol class="steps">
-  <li>Scan this code with an authenticator app on your phone.
-    <img class="qr" src="{{ qr }}" alt="QR code for the authenticator app">
-    <details><summary>Enter the key by hand</summary><code class="secret">{{ secret }}</code></details></li>
-  <li>Enter the 6-digit code that the app shows. The time on the NAS was {{ clock }} when this page opened: if your phone is more than about 30 seconds ahead or behind, codes are refused.
+  <li>{{ _('Scan this code with an authenticator app on your phone, for example Google Authenticator, Microsoft Authenticator or 2FAS.') }}
+    <img class="qr" src="{{ qr }}" alt="{{ _('QR code for the authenticator app') }}">
+    <details><summary>{{ _('Enter the key by hand') }}</summary><code class="secret">{{ secret }}</code></details></li>
+  <li>{{ _('Enter the 6-digit code that the app shows. The time on the NAS was {clock} when this page opened: if your phone is more than about 30 seconds ahead or behind, codes are refused.', clock=clock) }}
     <form method="post" class="stack">{{ token() }}<input type="hidden" name="action" value="confirm">
-      <label>Code <input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required></label>
-      <button class="primary">Turn on</button>
+      {% call field('code', _('Code'), _('The 6 digits shown now under Local-WoL ({name}) in the app. If the code is refused, wait for the next one: the page keeps the same key, so you do not need to scan again.', name=user.username)) %}
+      <input id="f-code" aria-describedby="help-code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required>
+      {% endcall %}
+      <button class="primary">{{ _('Turn on') }}</button>
     </form></li>
 </ol>
 {% else %}
-<p>Two-factor authentication is on. If you change phone, set up a new authenticator: the old one and the old recovery codes stop working.</p>
+<p>{{ _('Two-factor authentication is on. If you change phone, set up a new authenticator: the old one and the old recovery codes stop working.') }}</p>
 <form method="post" class="stack">{{ token() }}
-  <label>Current password <input name="current" type="password" autocomplete="current-password" required></label>
-  <div class="actions"><button class="primary" name="action" value="start">Set up new authenticator</button>
-  {% if not cfg.require_2fa %}<button class="danger" name="action" value="disable">Turn off</button>{% endif %}</div>
+  {% call field('current', _('Current password'), _('Needed to confirm that it is you before the authenticator is replaced or turned off.')) %}
+  <input id="f-current" aria-describedby="help-current" name="current" type="password" autocomplete="current-password" required>
+  {% endcall %}
+  <div class="actions"><button class="primary" name="action" value="start">{{ _('Set up new authenticator') }}</button>
+  {% if not cfg.require_2fa %}<button class="danger" name="action" value="disable">{{ _('Turn off') }}</button>{% endif %}</div>
 </form>
 {% endif %}
 {% endblock %}

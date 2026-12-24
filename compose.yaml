@@ -23,6 +23,10 @@ services:
       LOG_RETENTION_DAYS: "365"
     volumes:
       - /share/Container/local-wol:/data
+    # Host names for the online check are asked to the DNS server of the NAS. For short names (pc-office
+    # instead of pc-office.home.lan) add your domain; another server can be set with dns.
+    # dns_search: [home.lan]
+    # dns: [192.168.1.1]
     mem_limit: 512m
     mem_reservation: 128m
     cpus: 1.0

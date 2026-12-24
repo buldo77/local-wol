@@ -447,6 +447,69 @@ def test_clock_difference_is_explained(app, shift, words):
     assert secret in page.text  # the same key: the code in the app stays valid once the time is fixed
 
 
+def test_host_names(app, monkeypatch):
+    def lookup(name, *_):
+        if name == "pc.home.lan":
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.168.1.20", 0))]
+        if name == "loop.home.lan":
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 0))]
+        raise socket.gaierror(-2, "Name or service not known")
+    probed = []
+    monkeypatch.setattr(socket, "getaddrinfo", lookup)
+    monkeypatch.setattr(net, "is_online", lambda method, ip, port: probed.append(ip) or True)
+    b = Browser(app, "ann")
+    for n, name in enumerate(("PC.Home.Lan.", "gone.home.lan", "loop.home.lan")):
+        b.post("/hosts/new", **{**HOST, "mac": f"00:11:22:33:44:5{n}", "ip": name, "check_method": "ping"})
+    assert [h["ip"] for h in q(app, "SELECT ip FROM hosts ORDER BY id")] == ["pc.home.lan", "gone.home.lan",
+                                                                           "loop.home.lan"]
+    state = b.get("/api/state").json
+    assert state["1"] == {**state["1"], "online": True, "error": None, "resolved": "192.168.1.20"}
+    assert state["2"]["online"] is False and "not known" in state["2"]["error"]
+    assert state["3"]["online"] is False and "not a machine" in state["3"]["error"]
+    assert probed == ["192.168.1.20"]
+    for bad in ("pc office", "-pc.lan", "a" * 64 + ".lan", "localhost", "1.2.3", "192.168.1.300"):
+        with pytest.raises(forms.Invalid):
+            forms.host({**HOST, "ip": bad})
+
+
+def test_wake_reports_unknown_name(app, monkeypatch):
+    def lookup(*_):
+        raise socket.gaierror(-2, "Name or service not known")
+    monkeypatch.setattr(socket, "getaddrinfo", lookup)
+    monkeypatch.setattr(net, "send_magic", lambda *_: ["10.0.0.255"])
+    b = Browser(app, "ann")
+    b.post("/hosts/new", **{**HOST, "ip": "gone.home.lan", "check_method": "tcp", "check_port": "22"})
+    b.post("/hosts/1/wake")
+    log = finished(app)[0]
+    assert log["outcome"] == "ko" and "not known to the DNS" in log["detail"]
+
+
+def test_missed_schedules_are_recorded_and_notified(app, monkeypatch):
+    messages = []
+    monkeypatch.setattr(telegram, "notify", lambda token, chat, text: messages.append(text))
+    started = []
+    monkeypatch.setattr(app.waker, "start", lambda *_: started.append(1))
+    b = Browser(app, "ann")
+    b.post("/hosts/new", **HOST)
+    with db.session(app.cfg.db_path) as c:
+        db.set_setting(c, "telegram_token", "T")
+        c.execute("UPDATE users SET telegram_chat_id = '42' WHERE username = 'ann'")
+    b.post("/schedules/new", host_id=1, kind="weekly", days="0123456", run_time="07:30")
+    b.post("/schedules/new", host_id=1, kind="once", run_date="2030-03-02", run_time="08:00")
+    tz, tick = app.cfg.tz, app.scheduler.tick
+    tick(datetime(2030, 3, 1, 7, 0, tzinfo=tz))           # running, then stopped for three days
+    tick(datetime(2030, 3, 4, 9, 0, tzinfo=tz))
+    tick(datetime(2030, 3, 4, 9, 0, 10, tzinfo=tz))       # nothing is reported twice
+    tick(datetime(2030, 3, 5, 7, 30, 5, tzinfo=tz))       # back to normal
+    details = [r["detail"] for r in q(app, "SELECT detail FROM wake_log ORDER BY id")]
+    assert len(details) == 2 and len(started) == 1
+    assert any("Missed 4 wakes, from Fri 01 Mar 07:30 to Mon 04 Mar 07:30" in d for d in details)
+    assert any("Missed the wake of Sat 02 Mar 08:00" in d for d in details)
+    time.sleep(0.2)
+    assert len(messages) == 2 and all(m.startswith("❌ KO PC (scheduled): Missed") for m in messages)
+    assert q(app, "SELECT enabled FROM schedules WHERE kind = 'once'")[0]["enabled"] == 0
+
+
 def test_validation():
     for change in ({"mac": "ff:ff:ff:ff:ff:ff"}, {"mac": "01:00:5e:00:00:01"}, {"port": "0"}, {"port": "٣"},
                    {"ip": "1.2.3"}, {"check_method": "ping"}, {"check_method": "tcp", "ip": "10.0.0.1"}, {"name": ""}):

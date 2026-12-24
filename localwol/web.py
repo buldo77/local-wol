@@ -10,11 +10,13 @@ import pyotp
 import segno
 from flask import (Flask, Response, abort, flash, g, jsonify, redirect, render_template, request, session,
                    url_for)
+from markupsafe import Markup, escape
 from werkzeug.exceptions import NotFound
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from . import __version__, db, forms, net, telegram
+from . import __version__, db, forms, i18n, net, telegram
+from .i18n import Msg
 from .wake import Scheduler, Waker
 
 DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
@@ -22,6 +24,8 @@ PUBLIC = {"static", "healthz", "login", "login_code"}
 MIN_PASSWORD = 10
 CLOCK_SEARCH = 40  # steps of 30 s: clocks up to 20 minutes apart are recognised
 PAGE = 50
+THEMES = ("light", "dark")  # anything else follows the device
+PREFERENCES = ("lang", "theme")
 
 
 class Throttle:
@@ -71,6 +75,45 @@ def create_app(cfg):
     throttle = Throttle()
     dummy_hash = generate_password_hash(secrets.token_hex())
 
+    # ---- language ---------------------------------------------------------
+
+    def browser_lang():
+        return request.accept_languages.best_match(list(i18n.LANGUAGES), "en")
+
+    def lang():
+        """The choice of the user; on the sign-in pages, the one made there or the last used on this device."""
+        user = g.get("user")
+        return i18n.pick(user["lang"] if user else "", session.get("lang"),
+                         "" if user else request.cookies.get("lang"), browser_lang())
+
+    def theme():
+        user = g.get("user")
+        chosen = user["theme"] if user else request.cookies.get("theme")
+        return chosen if chosen in THEMES else ""
+
+    def _(template, **values):
+        return i18n.tr(lang(), Msg(template, **values))
+
+    def rich(template, **values):
+        """A text that contains HTML: only the values are escaped."""
+        return Markup(i18n.lookup(lang(), template)).format(**{k: escape(v) for k, v in values.items()})
+
+    def say(kind, template, **values):
+        flash(_(template, **values), kind)
+
+    def say_error(exc):
+        flash(i18n.tr(lang(), exc.text) + ".", "error")
+
+    def remember(response, user):
+        """Keep the preferences on this device too, for the sign-in page."""
+        for name in PREFERENCES:
+            if user[name]:
+                response.set_cookie(name, user[name], max_age=365 * 86400, secure=cfg.cookie_secure,
+                                    httponly=True, samesite="Lax")
+            else:
+                response.delete_cookie(name, secure=cfg.cookie_secure, httponly=True, samesite="Lax")
+        return response
+
     # ---- request plumbing -------------------------------------------------
 
     def conn():
@@ -103,7 +146,7 @@ def create_app(cfg):
                 if not session.get("uid"):
                     if wants_json():
                         return jsonify(error="signed out"), 401
-                    flash("The page had expired. Try again.", "error")
+                    say("error", "The page had expired. Try again.")
                     return redirect(url_for("login"))
                 abort(400, "This page has expired. Reload it and try again.")
         if session.get("uid"):
@@ -112,6 +155,9 @@ def create_app(cfg):
             fresh = time.time() - session.get("since", 0) < cfg.session_hours * 3600
             if fresh and user and user["is_active"] and user["session_version"] == session.get("sv"):
                 g.user = user
+                if user["browser_lang"] != browser_lang():
+                    # For Telegram messages, which are written when no browser is there to ask.
+                    run("UPDATE users SET browser_lang = ? WHERE id = ?", browser_lang(), user["id"])
             else:
                 session.clear()
         if request.endpoint in PUBLIC:
@@ -146,15 +192,22 @@ def create_app(cfg):
         ready = bool(g.get("user")) and not g.user["must_change"] and bool(
             g.user["totp_secret"] or not cfg.require_2fa)
         return {"csrf": csrf, "user": g.get("user"), "ready": ready, "cfg": cfg, "version": __version__,
-                "DAYS": DAYS, "min_password": MIN_PASSWORD}
+                "_": _, "rich": rich, "lang": lang(), "theme": theme(), "languages": i18n.LANGUAGES,
+                "DAYS": [i18n.date_text(lang(), d) for d in DAYS], "min_password": MIN_PASSWORD}
 
     @app.template_filter("when")
     def when(stamp):
-        return datetime.fromtimestamp(stamp, cfg.tz).strftime("%d %b %Y, %H:%M") if stamp else "Never"
+        if not stamp:
+            return _("Never")
+        return i18n.date_text(lang(), datetime.fromtimestamp(stamp, cfg.tz).strftime("%d %b %Y, %H:%M"))
 
     @app.template_filter("day")
     def day(text):
-        return date.fromisoformat(text).strftime("%a %d %b %Y")
+        return i18n.date_text(lang(), date.fromisoformat(text).strftime("%a %d %b %Y"))
+
+    @app.template_filter("result")
+    def result(text):
+        return i18n.tr(lang(), i18n.stored(text))
 
     @app.after_request
     def headers(response):
@@ -180,6 +233,7 @@ def create_app(cfg):
                 405: "This address only accepts the buttons of the application.",
                 413: "The file is larger than 1 MB.",
                 500: "Something went wrong. The details are in the container log."}.get(exc.code, exc.description)
+        text = _(text)
         if wants_json():
             return jsonify(error=text), exc.code
         return render_template("error.html", text=text), exc.code
@@ -197,6 +251,7 @@ def create_app(cfg):
     # ---- sign in ----------------------------------------------------------
 
     def sign_in(user):
+        chosen = session.get("lang")
         session.clear()
         session.permanent = True
         session["uid"], session["sv"] = user["id"], user["session_version"]
@@ -204,17 +259,25 @@ def create_app(cfg):
         # A change of authenticator left halfway is dropped, the one in use stays.
         run("UPDATE users SET last_login = ?, totp_pending = CASE WHEN totp_secret IS NULL THEN totp_pending END "
             "WHERE id = ?", int(time.time()), user["id"])
-        return redirect(url_for("index"))
+        if chosen:
+            run("UPDATE users SET lang = ? WHERE id = ?", chosen, user["id"])
+        user = one("SELECT * FROM users WHERE id = ?", user["id"])
+        return remember(redirect(url_for("index")), user)
 
     @app.route("/login", methods=["GET", "POST"])
     def login():
         if request.method == "GET":
-            return redirect(url_for("index")) if g.user else render_template("login.html")
+            if g.user:
+                return redirect(url_for("index"))
+            if request.args.get("lang") in i18n.LANGUAGES:
+                session["lang"] = request.args["lang"]
+                return redirect(url_for("login"))
+            return render_template("login.html")
         name = request.form.get("username", "").strip()
         ip = request.remote_addr or "?"
         pair = ("login", name.lower(), ip)
         if throttle.blocked({pair: 5, ("ip", ip): 30}):
-            flash("Too many failed attempts. Wait 15 minutes and try again.", "error")
+            say("error", "Too many failed attempts. Wait 15 minutes and try again.")
             return render_template("login.html", username=name), 429
         user = one("SELECT * FROM users WHERE username = ?", name)
         valid = check_password_hash(user["password_hash"] if user else dummy_hash,
@@ -222,11 +285,14 @@ def create_app(cfg):
         if not (valid and user and user["is_active"]):
             throttle.fail(pair, ("ip", ip))
             app.logger.warning("Failed sign-in for %r from %s", name[:60], ip)
-            flash("Wrong username or password.", "error")
+            say("error", "Wrong username or password.")
             return render_template("login.html", username=name), 401
         throttle.clear(pair)
         if user["totp_secret"]:
+            chosen = session.get("lang")
             session.clear()
+            if chosen:
+                session["lang"] = chosen
             session["pending"] = [user["id"], user["session_version"], int(time.time())]
             return redirect(url_for("login_code"))
         return sign_in(user)
@@ -245,12 +311,17 @@ def create_app(cfg):
         """Tell apart a mistyped code from a clock that is off, which no retry can fix."""
         step = code_step(secret, code, CLOCK_SEARCH)
         if step is None:
-            return "That code is not valid. Enter the code shown now for Local-WoL and your user name."
+            return Msg("That code is not valid. Enter the code shown now for Local-WoL and your user name.")
         minutes = max(1, round(abs(step - int(time.time()) // 30) * 30 / 60))
-        side = "behind" if step > int(time.time()) // 30 else "ahead of"
-        return (f"The code is right, but the clock of the NAS is about {minutes} minute"
-                f"{'s' if minutes > 1 else ''} {side} the clock of your phone. Correct the time "
-                "(on the NAS: Control Panel, System, Time; set it to synchronize automatically) and try again.")
+        ahead = step < int(time.time()) // 30
+        span = Msg("{count} minutes", count=minutes) if minutes > 1 else Msg("1 minute")
+        advice = Msg("Correct the time (on the NAS: Control Panel, System, Time; set it to synchronize "
+                     "automatically) and try again.")
+        if ahead:
+            return Msg("The code is right, but the clock of the NAS is about {span} ahead of the clock of your "
+                       "phone. {advice}", span=span, advice=advice)
+        return Msg("The code is right, but the clock of the NAS is about {span} behind the clock of your "
+                   "phone. {advice}", span=span, advice=advice)
 
     def use_totp(user, code):
         """Accept a current code once; the neighbouring steps absorb a small clock drift."""
@@ -276,7 +347,7 @@ def create_app(cfg):
             return render_template("login_code.html")
         key = ("code", uid)
         if throttle.blocked({key: 8}):
-            flash("Too many wrong codes. Wait 15 minutes and try again.", "error")
+            say("error", "Too many wrong codes. Wait 15 minutes and try again.")
             return render_template("login_code.html"), 429
         code = re.sub(r"[\s-]", "", request.form.get("code", "")).lower()
         accepted = use_totp(user, code) if re.fullmatch(r"[0-9]{6}", code) else (
@@ -284,11 +355,11 @@ def create_app(cfg):
         if not accepted:
             throttle.fail(key)
             if len(code) == 10:
-                flash("That recovery code is not valid, or it was already used.", "error")
+                say("error", "That recovery code is not valid, or it was already used.")
             elif code_step(user["totp_secret"], code, 1) is not None:
-                flash("This code was already used. Wait for the next one.", "error")
+                say("error", "This code was already used. Wait for the next one.")
             else:
-                flash(wrong_code_message(user["totp_secret"], code), "error")
+                flash(i18n.tr(lang(), wrong_code_message(user["totp_secret"], code)), "error")
             return render_template("login_code.html"), 401
         throttle.clear(key)
         return sign_in(user)
@@ -303,13 +374,13 @@ def create_app(cfg):
     def confirm_password(field="current"):
         key = ("confirm", g.user["id"])
         if throttle.blocked({key: 8}):
-            flash("Too many failed attempts. Wait 15 minutes and try again.", "error")
+            say("error", "Too many failed attempts. Wait 15 minutes and try again.")
             return False
         if check_password_hash(g.user["password_hash"], request.form.get(field, "")):
             throttle.clear(key)
             return True
         throttle.fail(key)
-        flash("The current password is wrong.", "error")
+        say("error", "The current password is wrong.")
         return False
 
     @app.route("/account/password", methods=["GET", "POST"])
@@ -319,16 +390,16 @@ def create_app(cfg):
             if not confirm_password():
                 pass
             elif not MIN_PASSWORD <= len(new) <= 200:
-                flash(f"The new password must have at least {MIN_PASSWORD} characters.", "error")
+                say("error", "The new password must have at least {count} characters.", count=MIN_PASSWORD)
             elif new != request.form.get("repeat"):
-                flash("The two new passwords are different.", "error")
+                say("error", "The two new passwords are different.")
             elif new == request.form.get("current"):
-                flash("The new password must be different from the current one.", "error")
+                say("error", "The new password must be different from the current one.")
             else:
                 run("UPDATE users SET password_hash = ?, must_change = 0, session_version = session_version + 1 "
                     "WHERE id = ?", generate_password_hash(new), g.user["id"])
                 session["sv"] = g.user["session_version"] + 1
-                flash("Password changed. Other devices have been signed out.", "ok")
+                say("ok", "Password changed. Other devices have been signed out.")
                 return redirect(url_for("index"))
         return render_template("password.html")
 
@@ -344,16 +415,16 @@ def create_app(cfg):
                 if confirm_password():
                     run("UPDATE users SET totp_secret = NULL, totp_pending = NULL WHERE id = ?", user["id"])
                     run("DELETE FROM recovery_codes WHERE user_id = ?", user["id"])
-                    flash("Two-factor authentication is off.", "ok")
+                    say("ok", "Two-factor authentication is off.")
             elif action == "confirm" and user["totp_pending"]:
                 code = re.sub(r"\s", "", request.form.get("code", ""))
                 key = ("code", user["id"])
                 step = code_step(user["totp_pending"], code, 1)
                 if throttle.blocked({key: 8}):
-                    flash("Too many wrong codes. Wait 15 minutes and try again.", "error")
+                    say("error", "Too many wrong codes. Wait 15 minutes and try again.")
                 elif step is None:
                     throttle.fail(key)
-                    flash(wrong_code_message(user["totp_pending"], code), "error")
+                    flash(i18n.tr(lang(), wrong_code_message(user["totp_pending"], code)), "error")
                 else:
                     codes = [secrets.token_hex(5) for _ in range(8)]
                     hashes = [generate_password_hash(c) for c in codes]
@@ -387,31 +458,42 @@ def create_app(cfg):
         return render_template("account.html", telegram_ready=bool(token), codes_left=left,
                                bot=db.get_setting(conn(), "telegram_bot"))
 
+    @app.post("/account/preferences")
+    def preferences():
+        # An unknown value means automatic.
+        language, look = request.form.get("lang", ""), request.form.get("theme", "")
+        run("UPDATE users SET lang = ?, theme = ? WHERE id = ?", language if language in i18n.LANGUAGES else "",
+            look if look in THEMES else "", g.user["id"])
+        g.user = one("SELECT * FROM users WHERE id = ?", g.user["id"])
+        say("ok", "Preferences saved.")
+        return remember(redirect(url_for("account")), g.user)
+
     @app.post("/account/telegram")
     def account_telegram():
         token, action, uid = db.get_setting(conn(), "telegram_token"), request.form.get("action"), g.user["id"]
         try:
             if action == "disconnect":
                 run("UPDATE users SET telegram_chat_id = NULL, telegram_code = NULL WHERE id = ?", uid)
-                flash("Telegram disconnected.", "ok")
+                say("ok", "Telegram disconnected.")
             elif not token:
-                flash("An administrator has to set up the Telegram bot first.", "error")
+                say("error", "An administrator has to set up the Telegram bot first.")
             elif action == "start":
                 run("UPDATE users SET telegram_code = ? WHERE id = ?", secrets.token_hex(8), uid)
             elif action == "finish" and g.user["telegram_code"]:
                 chat = telegram.find_chat(token, g.user["telegram_code"])
                 if chat:
-                    telegram.call(token, "sendMessage", chat_id=chat, text="Local-WoL is connected to this chat.")
+                    telegram.call(token, "sendMessage", chat_id=chat, 
+                                  text=_("Local-WoL is connected to this chat."))
                     run("UPDATE users SET telegram_chat_id = ?, telegram_code = NULL WHERE id = ?", chat, uid)
-                    flash("Telegram connected. You will receive every wake and its result.", "ok")
+                    say("ok", "Telegram connected. You will receive every wake and its result.")
                 else:
-                    flash("No message from you yet. Open the bot, press Start, then try again.", "error")
+                    say("error", "No message from you yet. Open the bot, press Start, then try again.")
             elif action == "test" and g.user["telegram_chat_id"]:
                 telegram.call(token, "sendMessage", chat_id=g.user["telegram_chat_id"],
-                              text="Test message from Local-WoL.")
-                flash("Test message sent.", "ok")
+                              text=_("Test message from Local-WoL."))
+                say("ok", "Test message sent.")
         except telegram.TelegramError as exc:
-            flash(f"{exc}.", "error")
+            say_error(exc)
         return redirect(url_for("account"))
 
     # ---- hosts ------------------------------------------------------------
@@ -432,15 +514,19 @@ def create_app(cfg):
             "AND host_id IS NOT NULL GROUP BY host_id)", g.user["id"])}
         online = statuses.check(hosts)
         now = int(time.time())
-        result = {}
+        answer = {}
         for item in hosts:
             wake = wakes.get(item["id"])
             # The cached check may be older than the wake that has just found the host on.
             just_on = wake and wake["outcome"] == "ok" and now - wake["finished_at"] <= statuses.ttl + 2
-            result[item["id"]] = {"online": online[item["id"]] or bool(just_on), "wake": wake and {
-                "id": wake["id"], "outcome": wake["outcome"], "detail": wake["detail"],
+            status = online[item["id"]]
+            answer[item["id"]] = {
+                "online": status["online"] or bool(just_on), "error": i18n.tr(lang(), status["error"]),
+                "resolved": status["ip"] if status["ip"] and status["ip"] != item["ip"] else None,
+                "wake": wake and {
+                "id": wake["id"], "outcome": wake["outcome"], "detail": result(wake["detail"]),
                 "seconds": now - wake["created_at"]}}
-        return jsonify(result)
+        return jsonify(answer)
 
     @app.post("/hosts/<int:host_id>/wake")
     def wake(host_id):
@@ -448,7 +534,7 @@ def create_app(cfg):
         started = waker.start(conn(), item, "manual")
         if wants_json():
             return jsonify(started=started)
-        flash(f"Waking {item['name']}." if started else f"{item['name']} is already being woken.", "ok")
+        say("ok", "Waking {name}." if started else "{name} is already being woken.", name=item["name"])
         return redirect(url_for("index"))
 
     def host_form(item, status=200):
@@ -457,9 +543,17 @@ def create_app(cfg):
 
     def routed_warning(item):
         networks = net.attached_networks(cfg.interfaces)
-        if item["ip"] and networks and not item["broadcast"] and not net.is_attached(item["ip"], networks):
-            flash(f"{item['name']} is on a network Local-WoL is not attached to, so the packet will not reach it. "
-                  "Enter the broadcast address of that network and allow it on the router.", "warn")
+        if not item["ip"]:
+            return
+        try:
+            ip = net.resolve(item["ip"])
+        except net.UnknownName as exc:
+            say("warn", "{problem}, as seen from Local-WoL, so the online check will show it as off. Use the full "
+                "name (for example pc.home.lan) or the IP address. See DNS in the guide.", problem=exc.text)
+            return
+        if networks and not item["broadcast"] and not net.is_attached(ip, networks):
+            say("warn", "{name} is on a network Local-WoL is not attached to, so the packet will not reach it. "
+                "Enter the broadcast address of that network and allow it on the router.", name=item["name"])
 
     def save_host(values, host_id=None):
         columns = list(values)
@@ -480,11 +574,11 @@ def create_app(cfg):
             values = forms.host(request.form)
             save_host(values, host_id)
         except forms.Invalid as exc:
-            flash(f"{exc}.", "error")
+            say_error(exc)
         except sqlite3.IntegrityError:
-            flash("You already have a host with this MAC address.", "error")
+            say("error", "You already have a host with this MAC address.")
         else:
-            flash(f"{values['name']} saved.", "ok")
+            say("ok", "{name} saved.", name=values["name"])
             routed_warning(values)
             return redirect(url_for("index"))
         return host_form({**request.form.to_dict(), "id": host_id}, 422)
@@ -493,7 +587,7 @@ def create_app(cfg):
     def delete_host(host_id):
         item = own_host(host_id)
         run("DELETE FROM hosts WHERE id = ?", item["id"])
-        flash(f"{item['name']} deleted, together with its schedules.", "ok")
+        say("ok", "{name} deleted, together with its schedules.", name=item["name"])
         return redirect(url_for("index"))
 
     @app.get("/hosts.csv")
@@ -512,7 +606,7 @@ def create_app(cfg):
                 current = rows("SELECT * FROM hosts WHERE user_id = ?", g.user["id"])
                 items = forms.import_csv(upload.read(), {h["mac"]: h for h in current})
             except forms.Invalid as exc:
-                flash(f"{exc}.", "error")
+                say_error(exc)
                 return render_template("import.html", fields=forms.FIELDS), 422
             added = updated = 0
             with db.transaction(conn()):
@@ -520,7 +614,7 @@ def create_app(cfg):
                     old = one("SELECT id FROM hosts WHERE user_id = ? AND mac = ?", g.user["id"], values["mac"])
                     save_host(values, old and old["id"])
                     added, updated = added + (not old), updated + bool(old)
-            flash(f"Import finished: {added} added, {updated} updated.", "ok")
+            say("ok", "Import finished: {added} added, {updated} updated.", added=added, updated=updated)
             return redirect(url_for("index"))
         return render_template("import.html", fields=forms.FIELDS)
 
@@ -553,10 +647,10 @@ def create_app(cfg):
                 else:
                     run(f"INSERT INTO schedules (user_id, {', '.join(values)}) "
                         f"VALUES (?{', ?' * len(values)})", g.user["id"], *values.values())
-                flash(f"Schedule for {target['name']} saved.", "ok")
+                say("ok", "Schedule for {name} saved.", name=target["name"])
                 return redirect(url_for("schedules"))
             except forms.Invalid as exc:
-                flash(f"{exc}.", "error")
+                say_error(exc)
                 item, status = {**request.form.to_dict(), "days": days, "id": item_id}, 422
         hosts = rows("SELECT id, name FROM hosts WHERE user_id = ? ORDER BY name COLLATE NOCASE", g.user["id"])
         if not hosts:
@@ -570,7 +664,7 @@ def create_app(cfg):
         if item["enabled"]:
             run("UPDATE schedules SET enabled = 0 WHERE id = ?", item_id)
         elif item["kind"] == "once":
-            flash("Choose a new date to use this schedule again.", "warn")
+            say("warn", "Choose a new date to use this schedule again.")
             return redirect(url_for("edit_schedule", item_id=item_id))
         else:
             run("UPDATE schedules SET enabled = 1, last_run = ? WHERE id = ?",
@@ -581,7 +675,7 @@ def create_app(cfg):
     def delete_schedule(item_id):
         own_schedule(item_id)
         run("DELETE FROM schedules WHERE id = ?", item_id)
-        flash("Schedule deleted.", "ok")
+        say("ok", "Schedule deleted.")
         return redirect(url_for("schedules"))
 
     # ---- history ----------------------------------------------------------
@@ -604,13 +698,13 @@ def create_app(cfg):
     def new_user():
         name = request.form.get("username", "").strip()
         if not re.fullmatch(r"[A-Za-z0-9._@-]{2,40}", name):
-            flash("The username must have 2 to 40 letters, digits or . _ - @", "error")
+            say("error", "The username must have 2 to 40 letters, digits or . _ - @")
             return redirect(url_for("users"))
         secret = db.temporary_password()
         try:
             db.create_user(conn(), name, secret, bool(request.form.get("is_admin")))
         except sqlite3.IntegrityError:
-            flash(f"The username {name} is already in use.", "error")
+            say("error", "The username {name} is already in use.", name=name)
             return redirect(url_for("users"))
         return render_template("temp_password.html", name=name, secret=secret, created=True)
 
@@ -619,7 +713,7 @@ def create_app(cfg):
         target = one("SELECT * FROM users WHERE id = ?", user_id) or abort(404)
         name = target["username"]
         if user_id == g.user["id"]:
-            flash("You cannot change your own account here. Use the Account page.", "error")
+            say("error", "You cannot change your own account here. Use the Account page.")
         elif action == "reset":
             secret = db.temporary_password()
             run("UPDATE users SET password_hash = ?, must_change = 1, session_version = session_version + 1 "
@@ -630,17 +724,18 @@ def create_app(cfg):
                 run("UPDATE users SET totp_secret = NULL, totp_pending = NULL, "
                     "session_version = session_version + 1 WHERE id = ?", user_id)
                 run("DELETE FROM recovery_codes WHERE user_id = ?", user_id)
-            flash(f"Authenticator removed for {name}.", "ok")
+            say("ok", "Authenticator removed for {name}.", name=name)
         elif action == "active":
             run("UPDATE users SET is_active = 1 - is_active, session_version = session_version + 1 WHERE id = ?",
                 user_id)
-            flash(f"{name} {'disabled' if target['is_active'] else 'enabled'}.", "ok")
+            say("ok", "{name} disabled." if target["is_active"] else "{name} enabled.", name=name)
         elif action == "admin":
             run("UPDATE users SET is_admin = 1 - is_admin WHERE id = ?", user_id)
-            flash(f"{name} is {'no longer' if target['is_admin'] else 'now'} an administrator.", "ok")
+            say("ok", "{name} is no longer an administrator." if target["is_admin"]
+                else "{name} is now an administrator.", name=name)
         elif action == "delete":
             run("DELETE FROM users WHERE id = ?", user_id)
-            flash(f"{name} deleted, with all their hosts, schedules and history.", "ok")
+            say("ok", "{name} deleted, with all their hosts, schedules and history.", name=name)
         else:
             abort(404)
         return redirect(url_for("users"))
@@ -657,14 +752,14 @@ def create_app(cfg):
                 else:
                     bot = telegram.call(token, "getMe")["username"]
             except telegram.TelegramError as exc:
-                flash(f"{exc}.", "error")
+                say_error(exc)
             else:
                 if bot != db.get_setting(conn(), "telegram_bot"):
                     # A different bot cannot write to chats opened with the old one.
                     run("UPDATE users SET telegram_chat_id = NULL, telegram_code = NULL")
                 db.set_setting(conn(), "telegram_token", token)
                 db.set_setting(conn(), "telegram_bot", bot)
-                flash(f"Telegram bot @{bot} saved." if bot else "Telegram bot removed.", "ok")
+                say("ok", "Telegram bot @{bot} saved." if bot else "Telegram bot removed.", bot=bot)
             return redirect(url_for("settings"))
         return render_template("settings.html", bot=db.get_setting(conn(), "telegram_bot"),
                                ping_works=net.is_online("ping", "127.0.0.1", None),

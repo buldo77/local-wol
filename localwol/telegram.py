@@ -4,11 +4,13 @@ import logging
 import urllib.error
 import urllib.request
 
+from .i18n import Explained
+
 log = logging.getLogger("localwol.telegram")
 API = "https://api.telegram.org"
 
 
-class TelegramError(Exception):
+class TelegramError(Explained):
     pass
 
 
@@ -26,7 +28,7 @@ def call(token, method, **params):
             reason = json.load(exc).get("description", "")
         except ValueError:
             reason = ""
-        raise TelegramError(f"Telegram answered: {reason or exc.code}") from None
+        raise TelegramError("Telegram answered: {reason}", reason=reason or exc.code) from None
     except (OSError, http.client.HTTPException, ValueError, KeyError):
         # Never include the exception: its text could contain the bot token.
         raise TelegramError("Telegram cannot be reached from the NAS") from None

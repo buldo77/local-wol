@@ -9,6 +9,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import psutil
 
+from .i18n import Explained, Msg
+
 # Container and VPN interfaces: no sleeping machine lives there.
 SKIP = re.compile(r"^(lo|docker|veth|br-|lxc|lxd|virbr|cni|flannel|tun|tap|wg|tailscale)")
 LIMITED = "255.255.255.255"
@@ -17,9 +19,9 @@ LIMITED = "255.255.255.255"
 def normalize_mac(text):
     digits = re.sub(r"[\s:.\-]", "", text or "").lower()
     if not re.fullmatch(r"[0-9a-f]{12}", digits):
-        raise ValueError("MAC address must have 12 hexadecimal digits, for example 00:11:22:aa:bb:cc")
+        raise ValueError(Msg("MAC address must have 12 hexadecimal digits, for example 00:11:22:aa:bb:cc"))
     if digits in ("0" * 12, "f" * 12) or int(digits[:2], 16) & 1:
-        raise ValueError("That MAC address does not belong to a single network card")
+        raise ValueError(Msg("That MAC address does not belong to a single network card"))
     return ":".join(digits[i:i + 2] for i in range(0, 12, 2))
 
 
@@ -81,10 +83,46 @@ def send_magic(mac, broadcast, port, networks, repeat=3):
     return sent
 
 
-def is_online(method, ip, port):
-    """True/False, or None when the host has no check configured."""
-    if method == "none" or not ip:
+class UnknownName(Explained):
+    """The host name cannot be turned into a usable address."""
+
+
+def resolve(address):
+    """IPv4 address for an IP or a host name, asked to the DNS each time (DHCP can change it)."""
+    try:
+        return str(ipaddress.IPv4Address(address))
+    except ValueError:
+        pass
+    try:
+        found = socket.getaddrinfo(address, None, socket.AF_INET, socket.SOCK_STREAM)
+    except (socket.gaierror, UnicodeError):
+        raise UnknownName("The name {name} is not known to the DNS server", name=address) from None
+    ip = ipaddress.IPv4Address(found[0][4][0])
+    if ip.is_loopback or ip.is_multicast or ip.is_unspecified:
+        raise UnknownName("The name {name} points to {ip}, which is not a machine on your network",
+                          name=address, ip=str(ip))
+    return str(ip)
+
+
+def check(method, address, port):
+    """{online: True/False/None, error: text or None, ip: address checked or None}."""
+    if method == "none" or not address:
+        return {"online": None, "error": None, "ip": None}
+    try:
+        ip = resolve(address)
+    except UnknownName as exc:
+        return {"online": False, "error": exc.text, "ip": None}
+    return {"online": is_online(method, ip, port), "error": None, "ip": ip}
+
+
+def is_online(method, address, port):
+    """True/False, or None when the host has no check configured. A name that cannot be resolved is off."""
+    if method == "none" or not address:
         return None
+    try:
+        ip = resolve(address)
+    except UnknownName:
+        return False
     if method == "tcp":
         # Only an open port counts: a refusal can come from a firewall on the way.
         try:
@@ -114,7 +152,7 @@ class StatusCache:
             self.items = {k: v for k, v in self.items.items() if now - v[0] < 60}
             item = self.items.get(key)
             if not item or (item[1].done() and now - item[0] > self.ttl):
-                item = (now, self.pool.submit(is_online, *key))
+                item = (now, self.pool.submit(check, *key))
                 self.items[key] = item
             return item[1]
 

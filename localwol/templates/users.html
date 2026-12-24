@@ -1,32 +1,35 @@
-{% extends 'base.html' %}{% from 'macros.html' import token with context %}
-{% block title %}Users{% endblock %}
+{% extends 'base.html' %}{% from 'macros.html' import token, field, tip_button, tip_text with context %}
+{% block title %}{{ _('Users') }}{% endblock %}
 {% set nav = 'users' %}
 {% block main %}
-<h1>Users</h1>
+<h1>{{ _('Users') }}</h1>
 <form method="post" action="{{ url_for('new_user') }}" class="inline">{{ token() }}
-  <label>New username <input name="username" maxlength="40" autocapitalize="none" autocomplete="off" required></label>
-  <label class="choice"><input type="checkbox" name="is_admin" value="1"> Administrator</label>
-  <button class="primary">Create user</button>
+  {% call field('username', _('New username'), _('From 2 to 40 letters, digits or . _ - @. After creating the user you see a temporary password to give them: at the first sign-in they choose their own and set up two-factor authentication.')) %}
+  <input id="f-username" aria-describedby="help-username" name="username" maxlength="40" autocapitalize="none" autocomplete="off" required>
+  {% endcall %}
+  <div class="choice-help"><label class="choice"><input type="checkbox" name="is_admin" value="1" aria-describedby="help-admin"> {{ _('Administrator') }}</label>{{ tip_button('admin', _('Administrators create and manage users and set up the Telegram bot. Like everyone else, they cannot see the hosts, schedules or history of other users.')) }}
+  {{ tip_text('admin', _('Administrators create and manage users and set up the Telegram bot. Like everyone else, they cannot see the hosts, schedules or history of other users.')) }}</div>
+  <button class="primary">{{ _('Create user') }}</button>
 </form>
 <ul class="list users">
   {% for u in items %}
   <li class="{{ '' if u.is_active else 'off' }}">
     <div class="who"><strong>{{ u.username }}</strong>
-      <span>{{ 'Administrator' if u.is_admin else 'User' }}{% if not u.is_active %}, disabled{% endif %}{% if u.must_change %}, temporary password{% endif %}{% if not u.totp_secret %}, no two-factor{% endif %}. Last sign-in: {{ u.last_login|when }}</span></div>
+      <span>{{ _('Administrator') if u.is_admin else _('User') }}{% if not u.is_active %}, {{ _('disabled') }}{% endif %}{% if u.must_change %}, {{ _('temporary password') }}{% endif %}{% if not u.totp_secret %}, {{ _('no two-factor') }}{% endif %}. {{ _('Last sign-in: {when}', when=u.last_login|when) }}</span></div>
     {% if u.id != user.id %}
-    <details class="menu"><summary>Manage</summary><div class="actions">
+    <details class="menu"><summary>{{ _('Manage') }}</summary><div class="actions">
       {% for action, label, ask in [
-        ('reset', 'Reset password', 'Replace the password of ' ~ u.username ~ '?'),
-        ('reset-2fa', 'Reset two-factor', 'Remove the authenticator of ' ~ u.username ~ '?'),
+        ('reset', 'Reset password', _('Replace the password of {name}?', name=u.username)),
+        ('reset-2fa', 'Reset two-factor', _('Remove the authenticator of {name}?', name=u.username)),
         ('admin', 'Remove administrator' if u.is_admin else 'Make administrator', ''),
         ('active', 'Disable' if u.is_active else 'Enable', ''),
-        ('delete', 'Delete', 'Delete ' ~ u.username ~ ' with all their hosts, schedules and history?')] %}
-      <form method="post" action="{{ url_for('change_user', user_id=u.id, action=action) }}" {% if ask %}data-confirm="{{ ask }}"{% endif %}>{{ token() }}<button {% if action == 'delete' %}class="danger"{% endif %}>{{ label }}</button></form>
+        ('delete', 'Delete', _('Delete {name} with all their hosts, schedules and history?', name=u.username))] %}
+      <form method="post" action="{{ url_for('change_user', user_id=u.id, action=action) }}" {% if ask %}data-confirm="{{ ask }}"{% endif %}>{{ token() }}<button {% if action == 'delete' %}class="danger"{% endif %}>{{ _(label) }}</button></form>
       {% endfor %}
     </div></details>
-    {% else %}<span class="you">You</span>{% endif %}
+    {% else %}<span class="you">{{ _('You') }}</span>{% endif %}
   </li>
   {% endfor %}
 </ul>
-<p class="aside">Hosts, schedules and history are private: this page does not show them, not even to administrators.</p>
+<p class="aside">{{ _('Hosts, schedules and history are private: this page does not show them, not even to administrators.') }}</p>
 {% endblock %}

@@ -1,23 +1,24 @@
-{% extends 'base.html' %}{% from 'macros.html' import token with context %}
-{% block title %}Settings{% endblock %}{% block width %}narrow{% endblock %}
+{% extends 'base.html' %}{% from 'macros.html' import token, field, tip_button, tip_text with context %}
+{% block title %}{{ _('Settings') }}{% endblock %}{% block width %}narrow{% endblock %}
 {% set nav = 'settings' %}
 {% block main %}
-<h1>Settings</h1>
-<section><h2>Telegram bot</h2>
-{% if bot %}<p>In use: @{{ bot }}. Each user connects their own chat from the Account page.</p>
-{% else %}<p>In Telegram, write to @BotFather, send <code>/newbot</code> and paste here the token you receive. Use a bot dedicated to this application.</p>{% endif %}
+<h1>{{ _('Settings') }}</h1>
+<section><h2>{{ _('Telegram bot') }}</h2>
+{% if bot %}<p>{{ _('In use: @{bot}. Each user connects their own chat from the Account page.', bot=bot) }}</p>
+{% else %}<p>{{ rich('In Telegram, write to @BotFather, send <code>/newbot</code> and paste here the token you receive. Use a bot dedicated to this application.') }}</p>{% endif %}
 <form method="post" class="stack">{{ token() }}
-  <label>{{ 'New bot token' if bot else 'Bot token' }} <input name="token" type="password" autocomplete="off" spellcheck="false" required></label>
-  <div class="actions"><button class="primary">Save bot</button></div>
+  {% call field('token', _('New bot token') if bot else _('Bot token'), _('The token that @BotFather gives when you create the bot, like 123456789:AAE-... It is checked with Telegram before it is saved and it is never shown again. A different bot disconnects the chats of all users, who connect again from Account.')) %}
+  <input id="f-token" aria-describedby="help-token" name="token" type="password" autocomplete="off" spellcheck="false" required>
+  {% endcall %}
+  <div class="actions"><button class="primary">{{ _('Save bot') }}</button></div>
 </form>
-{% if bot %}<form method="post" class="after" data-confirm="Remove the bot? All users stop receiving notifications.">{{ token() }}<button class="danger" name="action" value="remove">Remove bot</button></form>{% endif %}
+{% if bot %}<form method="post" class="after" data-confirm="{{ _('Remove the bot? All users stop receiving notifications.') }}">{{ token() }}<button class="danger" name="action" value="remove">{{ _('Remove bot') }}</button></form>{% endif %}
 </section>
-<section><h2>Networks Local-WoL can wake directly</h2>
+<section><h2>{{ _('Networks Local-WoL can wake directly') }}</h2>
 {% if networks %}
-<ul class="list">{% for n in networks %}<li><div class="who"><strong>{{ n.network }}</strong><span>{{ n.interface }}, address {{ n.address }}</span></div><div class="address"><span>Broadcast</span><span>{{ n.broadcast }}</span></div></li>{% endfor %}</ul>
-<p class="aside">If your LAN is missing and you only see an address like 172.x.x.x, the container is on the NAT network and cannot wake anything: connect it to the LAN.</p>
-{% else %}<p class="notice error">No network found. Connect the container to the LAN with a bridge (qnet) network.</p>{% endif %}
-{% if not ping_works %}<p class="notice error">Ping does not work in this container, so hosts checked with ping always look off. Add the <code>NET_RAW</code> capability, or check a TCP port instead.</p>{% endif %}
+<ul class="list">{% for n in networks %}<li><div class="who"><strong>{{ n.network }}</strong><span>{{ _('{interface}, address {address}', interface=n.interface, address=n.address) }}</span></div><div class="address"><span>Broadcast</span><span>{{ n.broadcast }}</span></div></li>{% endfor %}</ul>
+<p class="aside">{{ _('If your LAN is missing and you only see an address like 172.x.x.x, the container is on the NAT network and cannot wake anything: connect it to the LAN.') }}</p>
+{% else %}<p class="notice error">{{ _('No network found. Connect the container to the LAN with a bridge (qnet) network.') }}</p>{% endif %}
+{% if not ping_works %}<p class="notice error">{{ rich('Ping does not work in this container, so hosts checked with ping always look off. Add the <code>NET_RAW</code> capability, or check a TCP port instead.') }}</p>{% endif %}
 </section>
-<p class="aside">Local-WoL {{ version }}</p>
 {% endblock %}

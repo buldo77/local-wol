@@ -1,28 +1,41 @@
-{% extends 'base.html' %}{% from 'macros.html' import token with context %}
-{% block title %}{{ 'Edit host' if item.id else 'Add host' }}{% endblock %}{% block width %}narrow{% endblock %}
+{% extends 'base.html' %}{% from 'macros.html' import token, field, group, tip_button, tip_text with context %}
+{% block title %}{{ _('Edit host') if item.id else _('Add host') }}{% endblock %}{% block width %}narrow{% endblock %}
 {% set nav = 'index' %}
 {% block main %}
-<h1>{{ 'Edit host' if item.id else 'Add host' }}</h1>
+<h1>{{ _('Edit host') if item.id else _('Add host') }}</h1>
 <form method="post" class="stack">{{ token() }}
-  <label>Name <input name="name" value="{{ item.name or '' }}" maxlength="60" required></label>
-  <label>MAC address <input name="mac" value="{{ item.mac or '' }}" placeholder="00:11:22:aa:bb:cc" autocapitalize="none" spellcheck="false" required></label>
-  <label>IP address <input name="ip" value="{{ item.ip or '' }}" placeholder="192.168.1.20" inputmode="decimal"><small>Optional. Needed to see whether the host is on.</small></label>
-  <fieldset><legend>Online check</legend>
+  {% call field('name', _('Name'), _('How the host appears in the list, in the history and in Telegram messages. Up to 60 characters.')) %}
+  <input id="f-name" aria-describedby="help-name" name="name" value="{{ item.name or '' }}" maxlength="60" required>
+  {% endcall %}
+  {% call field('mac', _('MAC address'), _('Physical address of the network card that must receive the wake packet: 12 hexadecimal digits, with or without separators. On Windows run ipconfig /all and read Physical Address; on Linux run ip link. Use the wired card: Wi-Fi cards rarely wake up.')) %}
+  <input id="f-mac" aria-describedby="help-mac" name="mac" value="{{ item.mac or '' }}" placeholder="00:11:22:aa:bb:cc" autocapitalize="none" spellcheck="false" required>
+  {% endcall %}
+  {% call field('ip', _('IP address or host name'), _('Used only by the online check, not to send the wake packet. Enter an IPv4 address or a name known to your DNS server, such as pc-office.home.lan. A name is looked up at every check, so it keeps working when the address changes. Leave empty if you do not need to know whether the host is on.')) %}
+  <input id="f-ip" aria-describedby="help-ip" name="ip" value="{{ item.ip or '' }}" placeholder="{{ _('192.168.1.20 or pc-office.home.lan') }}" maxlength="253" autocapitalize="none" spellcheck="false">
+  {% endcall %}
+  {% call group('check', _('Online check'), _('How Local-WoL finds out whether the host is on. None: no check, so a wake can only report Sent. Ping: the host answers to ping, which Windows blocks by default. TCP port: a service on the host accepts connections, which also shows that the system has finished starting.')) %}
     {% for value, label in [('none', 'None'), ('ping', 'Ping'), ('tcp', 'TCP port')] %}
-    <label class="choice"><input type="radio" name="check_method" value="{{ value }}" {% if item.check_method == value %}checked{% endif %}> {{ label }}</label>
+    <label class="choice"><input type="radio" name="check_method" value="{{ value }}" {% if item.check_method == value %}checked{% endif %}> {{ _(label) }}</label>
     {% endfor %}
-    <label data-when="check_method=tcp">TCP port <input name="check_port" value="{{ item.check_port or '' }}" inputmode="numeric" maxlength="5"><small>3389 for Remote Desktop, 22 for SSH</small></label>
-  </fieldset>
-  <details {% if item.broadcast or item.port|string != '9' %}open{% endif %}><summary>Network options</summary>
-    <label>Broadcast address <input name="broadcast" value="{{ item.broadcast or '' }}" list="networks" inputmode="decimal" placeholder="Automatic">
-      <small>Leave empty to send on every network Local-WoL is attached to{% if networks %}: {% for n in networks %}{{ n.network }}{{ ', ' if not loop.last }}{% endfor %}{% endif %}. For a VLAN behind the router, enter its broadcast address.</small></label>
+    {% call field('check_port', _('TCP port'), _('A port that accepts connections when the host is on: 3389 for Windows Remote Desktop, 22 for SSH, 445 for Windows file sharing, 8006 for Proxmox. A closed port counts as off.'), 'check_method=tcp') %}
+    <input id="f-check_port" aria-describedby="help-check_port" name="check_port" value="{{ item.check_port or '' }}" inputmode="numeric" maxlength="5">
+    {% endcall %}
+  {% endcall %}
+  <details {% if item.broadcast or item.port|string != '9' %}open{% endif %}><summary>{{ _('Network options') }}</summary>
+    {% call field('broadcast', _('Broadcast address'), _('Where the wake packet is sent. Leave empty to send it on every network Local-WoL is attached to{networks}. For a host on a VLAN that Local-WoL is not attached to, enter the broadcast address of that VLAN, for example 192.168.20.255: the router must be set to forward it.', networks=': ' ~ (networks|map(attribute='network')|join(', ')) if networks else '')) %}
+    <input id="f-broadcast" aria-describedby="help-broadcast" name="broadcast" value="{{ item.broadcast or '' }}" list="networks" inputmode="decimal" placeholder="{{ _('Automatic') }}">
+    {% endcall %}
     <datalist id="networks">{% for n in networks %}<option value="{{ n.broadcast }}">{{ n.interface }}</option>{% endfor %}</datalist>
-    <label>WoL port <input name="port" value="{{ item.port }}" inputmode="numeric" maxlength="5"></label>
+    {% call field('port', _('WoL port'), _('UDP port of the wake packet. 9 works with almost every network card; a few devices expect 7.')) %}
+    <input id="f-port" aria-describedby="help-port" name="port" value="{{ item.port }}" inputmode="numeric" maxlength="5">
+    {% endcall %}
   </details>
-  <label>Notes <input name="notes" value="{{ item.notes or '' }}" maxlength="200"></label>
-  <div class="actions"><button class="primary">Save host</button><a class="button" href="{{ url_for('index') }}">Cancel</a></div>
+  {% call field('notes', _('Notes'), _('Free text shown under the host, for example where it is or who uses it. Up to 200 characters.')) %}
+  <input id="f-notes" aria-describedby="help-notes" name="notes" value="{{ item.notes or '' }}" maxlength="200">
+  {% endcall %}
+  <div class="actions"><button class="primary">{{ _('Save host') }}</button><a class="button" href="{{ url_for('index') }}">{{ _('Cancel') }}</a></div>
 </form>
 {% if item.id %}
-<form method="post" action="{{ url_for('delete_host', host_id=item.id) }}" class="apart" data-confirm="Delete this host and its schedules?">{{ token() }}<button class="danger">Delete host</button></form>
+<form method="post" action="{{ url_for('delete_host', host_id=item.id) }}" class="apart" data-confirm="{{ _('Delete this host and its schedules?') }}">{{ token() }}<button class="danger">{{ _('Delete host') }}</button></form>
 {% endif %}
 {% endblock %}

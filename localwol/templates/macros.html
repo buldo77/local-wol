@@ -1,1 +1,20 @@
 {% macro token() %}<input type="hidden" name="csrf" value="{{ csrf() }}">{% endmacro %}
+
+{# Help for a field: a "?" button that shows the text below it (mouse, keyboard and touch); the same
+   text is the native tooltip on hover and the description read by screen readers. #}
+{% macro tip_button(id, text) %}<button type="button" class="tip" aria-expanded="false" aria-controls="help-{{ id }}" title="{{ text }}"><span aria-hidden="true">?</span><span class="sr">{{ _('Help') }}</span></button>{% endmacro %}
+{% macro tip_text(id, text) %}<p class="tip-text" id="help-{{ id }}" hidden>{{ text }}</p>{% endmacro %}
+
+{# A labelled field with help. The control inside must have id="f-ID" and aria-describedby="help-ID". #}
+{% macro field(id, label, help, when='') %}<div class="field"{% if when %} data-when="{{ when }}"{% endif %}>
+  <div class="field-head"><label for="f-{{ id }}">{{ label }}</label>{{ tip_button(id, help) }}</div>
+  {{ tip_text(id, help) }}
+  {{ caller() }}
+</div>{% endmacro %}
+
+{# A group of radio buttons or checkboxes with help next to its title. #}
+{% macro group(id, legend, help) %}<fieldset aria-describedby="help-{{ id }}">
+  <legend>{{ legend }} {{ tip_button(id, help) }}</legend>
+  {{ tip_text(id, help) }}
+  {{ caller() }}
+</fieldset>{% endmacro %}

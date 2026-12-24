@@ -1,11 +1,13 @@
-{% extends 'base.html' %}{% from 'macros.html' import token with context %}
-{% block title %}Enter code{% endblock %}{% block width %}narrow{% endblock %}
+{% extends 'base.html' %}{% from 'macros.html' import token, field, group, tip_button, tip_text with context %}
+{% block title %}{{ _('Enter code') }}{% endblock %}{% block width %}narrow{% endblock %}
 {% block main %}
-<h1>Enter your code</h1>
-<p>Open your authenticator app and enter the 6-digit code for Local-WoL. Without your phone, use one of your recovery codes.</p>
+<h1>{{ _('Enter your code') }}</h1>
+<p>{{ _('Open your authenticator app and enter the 6-digit code for Local-WoL. Without your phone, use one of your recovery codes.') }}</p>
 <form method="post" class="stack">{{ token() }}
-  <label>Code <input name="code" inputmode="text" autocomplete="one-time-code" autocapitalize="none" maxlength="13" required autofocus></label>
-  <button class="primary">Continue</button>
+  {% call field('code', _('Code'), _('The 6 digits shown now for Local-WoL (your user name) in the authenticator app, or a recovery code like abcde-12345. Every code works only once; app codes change every 30 seconds.')) %}
+  <input id="f-code" aria-describedby="help-code" name="code" inputmode="text" autocomplete="one-time-code" autocapitalize="none" maxlength="13" required autofocus>
+  {% endcall %}
+  <button class="primary">{{ _('Continue') }}</button>
 </form>
-<p><a href="{{ url_for('login') }}">Use another account</a></p>
+<p><a href="{{ url_for('login') }}">{{ _('Use another account') }}</a></p>
 {% endblock %}

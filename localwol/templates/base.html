@@ -1,6 +1,6 @@
 {% from 'macros.html' import token with context %}
 <!doctype html>
-<html lang="en">
+<html lang="{{ lang }}"{% if theme %} data-theme="{{ theme }}"{% endif %}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -17,13 +17,13 @@
 <header class="top">
   <a class="brand" href="{{ url_for('index') }}"><img src="{{ url_for('static', filename='icon.svg') }}" alt="" width="28" height="28">Local-WoL</a>
   {% if user %}
-  <form method="post" action="{{ url_for('logout') }}" class="signout">{{ token() }}<span>{{ user.username }}</span><button class="link">Sign out</button></form>
+  <form method="post" action="{{ url_for('logout') }}" class="signout">{{ token() }}<span>{{ user.username }}</span><button class="link">{{ _('Sign out') }}</button></form>
   {% endif %}
 </header>
 {% if ready %}
-<nav aria-label="Main">
+<nav aria-label="{{ _('Main menu') }}">
   {% for endpoint, label in [('index', 'Hosts'), ('schedules', 'Schedules'), ('history', 'History'), ('account', 'Account')] + ([('users', 'Users'), ('settings', 'Settings')] if user.is_admin else []) %}
-  <a href="{{ url_for(endpoint) }}" {% if nav == endpoint %}aria-current="page"{% endif %}>{{ label }}</a>
+  <a href="{{ url_for(endpoint) }}" {% if nav == endpoint %}aria-current="page"{% endif %}>{{ _(label) }}</a>
   {% endfor %}
 </nav>
 {% endif %}
@@ -33,5 +33,9 @@
   </div>
   {% block main %}{% endblock %}
 </main>
+<footer>
+  <span>Local-WoL {{ version }}</span>
+  {% if request.endpoint == 'login' %}<span class="languages">{% for code, name in languages.items() %}<a href="{{ url_for('login', lang=code) }}" lang="{{ code }}"{% if code == lang %} aria-current="true"{% endif %}>{{ name }}</a>{% endfor %}</span>{% endif %}
+</footer>
 </body>
 </html>

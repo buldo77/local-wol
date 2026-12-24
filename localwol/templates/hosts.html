@@ -1,26 +1,26 @@
 {% extends 'base.html' %}{% from 'macros.html' import token with context %}
-{% block title %}Hosts{% endblock %}
+{% block title %}{{ _('Hosts') }}{% endblock %}
 {% set nav = 'index' %}
 {% block main %}
-<div class="head"><h1>Hosts</h1>
-  <div class="actions"><a class="button" href="{{ url_for('import_hosts') }}">Import</a>{% if hosts %}<a class="button" href="{{ url_for('export') }}">Export</a>{% endif %}<a class="button primary" href="{{ url_for('edit_host') }}">Add host</a></div>
+<div class="head"><h1>{{ _('Hosts') }}</h1>
+  <div class="actions"><a class="button" href="{{ url_for('import_hosts') }}">{{ _('Import') }}</a>{% if hosts %}<a class="button" href="{{ url_for('export') }}">{{ _('Export') }}</a>{% endif %}<a class="button primary" href="{{ url_for('edit_host') }}">{{ _('Add host') }}</a></div>
 </div>
 {% if hosts %}
-<ul class="hosts" id="hosts">
+<ul class="hosts" id="hosts" data-texts="{{ {'waking': _('Waking, {seconds} s', seconds='{seconds}'), 'on': _('On'), 'off': _('Off'), 'sent': _('Packet sent'), 'none': _('No online check'), 'sending': _('Sending packet'), 'lost': _('The application cannot be reached. Check your connection or VPN')}|tojson|forceescape }}">
   {% for h in hosts %}
-  <li class="host" data-host="{{ h.id }}" data-check="{{ h.check_method }}">
+  <li class="host" data-host="{{ h.id }}" data-check="{{ h.check_method }}" data-address="{{ h.ip }}">
     <span class="lamp" aria-hidden="true"></span>
     <div class="who">
-      <a href="{{ url_for('edit_host', host_id=h.id) }}" title="Edit {{ h.name }}">{{ h.name }}</a>
-      <span class="state">{{ 'Checking' if h.check_method != 'none' else 'No online check' }}</span>
+      <a href="{{ url_for('edit_host', host_id=h.id) }}" title="{{ _('Edit {name}', name=h.name) }}">{{ h.name }}</a>
+      <span class="state">{{ _('Checking') if h.check_method != 'none' else _('No online check') }}</span>
     </div>
-    <div class="address"><span>{{ h.ip or 'No IP address' }}</span><span>{{ h.mac }}</span></div>
+    <div class="address"><span>{{ h.ip or _('No address') }}</span><span>{{ h.mac }}</span></div>
     {% if h.notes %}<p class="note">{{ h.notes }}</p>{% endif %}
-    <form method="post" action="{{ url_for('wake', host_id=h.id) }}" class="wake">{{ token() }}<button class="wol" aria-label="WoL: wake {{ h.name }}">WoL</button></form>
+    <form method="post" action="{{ url_for('wake', host_id=h.id) }}" class="wake">{{ token() }}<button class="wol" aria-label="{{ _('WoL: wake {name}', name=h.name) }}">WoL</button></form>
   </li>
   {% endfor %}
 </ul>
 {% else %}
-<div class="empty"><p>You have no hosts yet. Add the first machine to wake: you need its MAC address.</p></div>
+<div class="empty"><p>{{ _('You have no hosts yet. Add the first machine to wake: you need its MAC address.') }}</p></div>
 {% endif %}
 {% endblock %}

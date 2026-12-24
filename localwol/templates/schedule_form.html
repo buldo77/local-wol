@@ -1,17 +1,23 @@
-{% extends 'base.html' %}{% from 'macros.html' import token with context %}
-{% block title %}{{ 'Edit schedule' if item.id else 'Add schedule' }}{% endblock %}{% block width %}narrow{% endblock %}
+{% extends 'base.html' %}{% from 'macros.html' import token, field, group, tip_button, tip_text with context %}
+{% block title %}{{ _('Edit schedule') if item.id else _('Add schedule') }}{% endblock %}{% block width %}narrow{% endblock %}
 {% set nav = 'schedules' %}
 {% block main %}
-<h1>{{ 'Edit schedule' if item.id else 'Add schedule' }}</h1>
+<h1>{{ _('Edit schedule') if item.id else _('Add schedule') }}</h1>
 <form method="post" class="stack">{{ token() }}
-  <label>Host <select name="host_id">{% for h in hosts %}<option value="{{ h.id }}" {% if h.id|string == item.host_id|string %}selected{% endif %}>{{ h.name }}</option>{% endfor %}</select></label>
-  <fieldset><legend>Repeat</legend>
-    <label class="choice"><input type="radio" name="kind" value="weekly" {% if item.kind != 'once' %}checked{% endif %}> On chosen days</label>
-    <label class="choice"><input type="radio" name="kind" value="once" {% if item.kind == 'once' %}checked{% endif %}> Once</label>
-    <div class="days" data-when="kind=weekly">{% for d in DAYS %}<label><input type="checkbox" name="days" value="{{ loop.index0 }}" {% if loop.index0|string in item.days %}checked{% endif %}><span>{{ d }}</span></label>{% endfor %}</div>
-    <label data-when="kind=once">Date <input type="date" name="run_date" min="{{ today }}" value="{{ item.run_date or '' }}"></label>
-  </fieldset>
-  <label>Time <input type="time" name="run_time" value="{{ item.run_time or '' }}" required><small>{{ cfg.tz_name }} time</small></label>
-  <div class="actions"><button class="primary">Save schedule</button><a class="button" href="{{ url_for('schedules') }}">Cancel</a></div>
+  {% call field('host', _('Host'), _('The host to wake. The wake works like the WoL button: the result goes to the history and, if connected, to Telegram.')) %}
+  <select id="f-host" aria-describedby="help-host" name="host_id">{% for h in hosts %}<option value="{{ h.id }}" {% if h.id|string == item.host_id|string %}selected{% endif %}>{{ h.name }}</option>{% endfor %}</select>
+  {% endcall %}
+  {% call group('repeat', _('Repeat'), _('On chosen days: every week, on the days you select. Once: only on the chosen date; afterwards the schedule turns off and you can reuse it by choosing a new date.')) %}
+    <label class="choice"><input type="radio" name="kind" value="weekly" {% if item.kind != 'once' %}checked{% endif %}> {{ _('On chosen days') }}</label>
+    <label class="choice"><input type="radio" name="kind" value="once" {% if item.kind == 'once' %}checked{% endif %}> {{ _('Once') }}</label>
+    <div class="days" data-when="kind=weekly" role="group" aria-label="{{ _('Days') }}">{% for d in DAYS %}<label><input type="checkbox" name="days" value="{{ loop.index0 }}" {% if loop.index0|string in item.days %}checked{% endif %}><span>{{ d }}</span></label>{% endfor %}</div>
+    {% call field('date', _('Date'), _('The day of the single wake. It cannot be in the past.'), 'kind=once') %}
+    <input id="f-date" aria-describedby="help-date" type="date" name="run_date" min="{{ today }}" value="{{ item.run_date or '' }}">
+    {% endcall %}
+  {% endcall %}
+  {% call field('time', _('Time'), _('Time of the wake, in the {zone} time zone. It starts within 10 seconds of that time. If Local-WoL is not running then, the wake is recorded as missed and notified on Telegram; it is still done if Local-WoL starts again within 5 minutes.', zone=cfg.tz_name)) %}
+  <input id="f-time" aria-describedby="help-time" type="time" name="run_time" value="{{ item.run_time or '' }}" required>
+  {% endcall %}
+  <div class="actions"><button class="primary">{{ _('Save schedule') }}</button><a class="button" href="{{ url_for('schedules') }}">{{ _('Cancel') }}</a></div>
 </form>
 {% endblock %}

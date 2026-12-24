@@ -5,6 +5,7 @@ import ipaddress
 import re
 from datetime import datetime
 
+from .i18n import Explained, Msg
 from .net import normalize_mac
 from .wake import slot
 
@@ -12,13 +13,13 @@ FIELDS = ["name", "mac", "ip", "broadcast", "port", "check_method", "check_port"
 MAX_ROWS = 1000
 
 
-class Invalid(ValueError):
+class Invalid(Explained):
     pass
 
 
 def _port(text, label):
     if not re.fullmatch(r"[0-9]{1,5}", text) or not 1 <= int(text) <= 65535:
-        raise Invalid(f"{label} must be a number from 1 to 65535")
+        raise Invalid("{label} must be a number from 1 to 65535", label=label)
     return int(text)
 
 
@@ -26,7 +27,26 @@ def _ipv4(text, label):
     try:
         return ipaddress.IPv4Address(text)
     except ValueError:
-        raise Invalid(f"{label} must be an IPv4 address, for example 192.168.1.20") from None
+        raise Invalid("{label} must be an IPv4 address, for example 192.168.1.20", label=label) from None
+
+
+HOSTNAME = re.compile(r"(?=.{1,253}$)([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?)(\.[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?)*")
+
+
+def _address(text):
+    """An IPv4 address or a host name. Text made of digits and dots is taken as a mistyped address."""
+    if re.fullmatch(r"[0-9.]+", text):
+        address = _ipv4(text, Msg("IP address"))
+        if address.is_loopback or address.is_multicast or address.is_unspecified or address.is_reserved:
+            raise Invalid("IP address must belong to a machine on your network")
+        return str(address)
+    name = text.lower().rstrip(".")
+    if not HOSTNAME.fullmatch(name):
+        raise Invalid("Address must be an IPv4 address, for example 192.168.1.20, or a host name, "
+                      "for example pc-office.home.lan")
+    if name == "localhost" or name.endswith(".localhost"):
+        raise Invalid("Address must belong to a machine on your network")
+    return name
 
 
 def host(data):
@@ -37,20 +57,18 @@ def host(data):
     try:
         mac = normalize_mac(get("mac"))
     except ValueError as exc:
-        raise Invalid(str(exc)) from None
+        raise Invalid(exc.args[0]) from None
     if ip:
-        address = _ipv4(ip, "IP address")
-        if address.is_loopback or address.is_multicast or address.is_unspecified or address.is_reserved:
-            raise Invalid("IP address must belong to a machine on your network")
+        ip = _address(ip)
     if broadcast:
-        address = _ipv4(broadcast, "Broadcast address")
+        address = _ipv4(broadcast, Msg("Broadcast address"))
         if address.is_loopback or address.is_multicast or address.is_unspecified:
             raise Invalid("Broadcast address is not usable, for example enter 192.168.1.255")
     method = get("check_method").lower() or "none"
     if method not in ("none", "ping", "tcp"):
         raise Invalid("Online check must be none, ping or tcp")
     if method != "none" and not ip:
-        raise Invalid("The online check needs the IP address of the host")
+        raise Invalid("The online check needs the IP address or the host name")
     if method == "tcp" and not get("check_port"):
         raise Invalid("Enter the TCP port to check, for example 3389 or 22")
     notes = get("notes")
@@ -58,9 +76,9 @@ def host(data):
         raise Invalid("Notes can have up to 200 characters")
     return {
         "name": name, "mac": mac, "ip": ip, "broadcast": broadcast,
-        "port": _port(get("port") or "9", "WoL port"),
+        "port": _port(get("port") or "9", Msg("WoL port")),
         "check_method": method,
-        "check_port": _port(get("check_port"), "TCP port") if method == "tcp" else None,
+        "check_port": _port(get("check_port"), Msg("TCP port")) if method == "tcp" else None,
         "notes": notes,
     }
 
@@ -135,7 +153,7 @@ def import_csv(raw, existing=None):
         hosts, errors, seen = [], [], {}
         for row in reader:
             if len(hosts) >= MAX_ROWS:
-                raise Invalid(f"A file can contain up to {MAX_ROWS} hosts")
+                raise Invalid("A file can contain up to {count} hosts", count=MAX_ROWS)
             values = {k: v for k, v in row.items() if k in FIELDS and isinstance(v, str)}
             if not any(v.strip() for v in values.values()):
                 continue
@@ -143,16 +161,18 @@ def import_csv(raw, existing=None):
             try:
                 item = host(_with_current(values, columns, existing or {}))
                 if item["mac"] in seen:
-                    raise Invalid(f"same MAC address as line {seen[item['mac']]}")
+                    raise Invalid("same MAC address as line {line}", line=seen[item["mac"]])
                 seen[item["mac"]] = reader.line_num
                 hosts.append(item)
             except Invalid as exc:
-                errors.append(f"line {reader.line_num}: {exc}")
+                errors.append(Msg("line {line}: {error}", line=reader.line_num, error=exc.text))
     except csv.Error as exc:
-        raise Invalid(f"The file is not a valid CSV: {exc}") from None
+        raise Invalid("The file is not a valid CSV: {error}", error=str(exc)) from None
     if errors:
-        more = f" (and {len(errors) - 5} more)" if len(errors) > 5 else ""
-        raise Invalid("Nothing was imported. " + "; ".join(errors[:5]) + more)
+        if len(errors) > 5:
+            raise Invalid("Nothing was imported. {errors} (and {count} more)", errors=errors[:5],
+                          count=len(errors) - 5)
+        raise Invalid("Nothing was imported. {errors}", errors=errors)
     if not hosts:
         raise Invalid("The file contains no hosts")
     return hosts

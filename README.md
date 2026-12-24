@@ -1,116 +1,140 @@
 # Local-WoL
 
-Applicazione web multiutente per inviare comandi Wake-on-LAN, pensata per QNAP Container Station (x86-64). Un solo container, dati in SQLite. Interfaccia in inglese, usabile anche da smartphone.
+**English** · [Italiano](README.it.md)
 
-## 1. Pubblicare l'immagine
+**Documentation:** [User manual](docs/MANUAL.md) · [Manuale d'uso](docs/MANUALE.md) · [Study: waking hosts from Telegram (in Italian)](docs/STUDIO-ACCENSIONE-DA-TELEGRAM.md)
 
-**Con GitHub (consigliato).** Crea un repository chiamato `local-wol`, carica questi file nel branch `main` (compresa la cartella nascosta `.github`) e attendi il workflow *Publish image*: esegue i test e pubblica `ghcr.io/TUO_UTENTE/local-wol:latest`. Il pacchetto nasce privato: rendilo pubblico dalle sue impostazioni su GitHub, oppure aggiungi `ghcr.io` ai registry di Container Station con un token che abbia il permesso `read:packages`.
+Multi-user web application that sends Wake-on-LAN commands, designed for QNAP Container Station (x86-64). A single container, data in SQLite. Interface in English and Italian, light and dark theme, also usable from a smartphone. The version is shown at the bottom of every page.
 
-**A mano, da un PC con Docker** (vale anche per Docker Hub, cambiando il nome):
+## 1. Publishing the image
+
+**With GitHub (recommended).** Create a repository called `local-wol`, upload these files to the `main` branch (including the hidden `.github` folder) and wait for the *Publish image* workflow: it runs the tests and publishes `ghcr.io/YOUR_USER/local-wol:latest`. The package is created private: make it public from its settings on GitHub, or add `ghcr.io` to the registries of Container Station with a token that has the `read:packages` permission.
+
+**By hand, from a PC with Docker** (also valid for Docker Hub, with a different name):
 
 ```sh
-docker build --platform linux/amd64 -t ghcr.io/TUO_UTENTE/local-wol:latest .
-docker push ghcr.io/TUO_UTENTE/local-wol:latest
+docker build --platform linux/amd64 -t ghcr.io/YOUR_USER/local-wol:latest .
+docker push ghcr.io/YOUR_USER/local-wol:latest
 ```
 
-## 2. Installare su Container Station
+## 2. Installing on Container Station
 
-1. Crea la cartella `local-wol` nella condivisa `Container`. Usala solo per questa app: all'avvio il container ne cambia il proprietario.
-2. Scegli il file compose:
+1. Create the folder `local-wol` in the `Container` shared folder. Use it only for this application: at startup the container changes its owner.
+2. Choose the compose file:
 
-| File | Indirizzo dell'app | Quando usarlo |
+| File | Address of the application | When to use it |
 |---|---|---|
-| `compose.yaml` | IP LAN proprio, scelto da te | Caso normale |
-| `compose.dhcp.yaml` | IP LAN proprio, dal DHCP | Se riservi l'IP sul router |
-| `compose.host.yaml` | IP del NAS, porta 8443 | Se il NAS è già su tutte le VLAN |
+| `compose.yaml` | Its own LAN IP, chosen by you | Normal case |
+| `compose.dhcp.yaml` | Its own LAN IP, from DHCP | If you reserve the IP on the router |
+| `compose.host.yaml` | IP of the NAS, port 8443 | If the NAS is already on all the VLANs |
 
-3. Modifica le righe `EDIT`: IP libero, scheda di rete del NAS, subnet e gateway.
-4. In Container Station apri *Applications > Create*, incolla il contenuto e crea l'applicazione.
-5. Il log del container riporta l'indirizzo da aprire e la password temporanea di `local-admin`. La password compare **solo al primo avvio con la cartella dati vuota**: ricreare il container o riscaricare l'immagine non la fa ricomparire. In quel caso il log elenca gli amministratori esistenti; usa il comando di ripristino descritto in *Manutenzione*.
+3. Change the lines marked `EDIT`: a free IP, the network adapter of the NAS, subnet and gateway.
+4. In Container Station open *Applications > Create*, paste the content and create the application.
+5. The container log shows the address to open and the temporary password of `local-admin`. The password appears **only at the first start with an empty data folder**: recreating the container or downloading the image again does not show it again. In that case the log lists the existing administrators; use the recovery command described in *Maintenance*.
 
-**Quale scheda di rete?** La stessa usata dalle altre applicazioni in bridge. In SSH, `ip -4 addr` mostra quale interfaccia ha l'IP del NAS (`eth0`, `br0`, `bond0`, `qvs0`...); `docker network ls` mostra le reti `qnet` già create, che di solito contengono il nome della scheda. Se la creazione segnala una rete già esistente o sovrapposta, riusa quella esistente:
+**Which network adapter?** The same one used by your other applications in bridge mode. Over SSH, `ip -4 addr` shows which interface has the IP of the NAS (`eth0`, `br0`, `bond0`, `qvs0`...); `docker network ls` shows the `qnet` networks already created, whose name usually contains the adapter. If creation reports a network that already exists or overlaps, reuse the existing one:
 
 ```yaml
 networks:
   lan:
     external: true
-    name: qnet-static-eth0-xxxxxx      # nome letto da docker network ls
+    name: qnet-static-eth0-xxxxxx      # name read from docker network ls
 ```
 
 ## 3. HTTPS
 
-L'app risponde in HTTPS con un certificato generato da lei, quindi al primo accesso il browser mostra un avviso: è normale, prosegui. Con `compose.yaml` e `compose.dhcp.yaml` anche `http://` porta alla pagina sicura.
+The application answers over HTTPS with a certificate it generates, so at the first visit the browser shows a warning: this is normal, go on. With `compose.yaml` and `compose.dhcp.yaml`, `http://` also leads to the secure page.
 
-Per eliminare l'avviso metti un tuo certificato in `local-wol/tls/` con i nomi `custom.crt` (catena completa) e `custom.key`, poi riavvia. Il certificato generato si rinnova a ogni avvio, se sta per scadere o se cambia l'indirizzo.
+To remove the warning, put your own certificate in `local-wol/tls/` with the names `custom.crt` (full chain) and `custom.key`, then restart. The generated certificate is renewed at startup if it is about to expire or if the address changes.
 
-Non esporre l'app su Internet: da fuori usa la VPN.
+Do not expose the application to the Internet: from outside, use a VPN.
 
-`localhost` non funziona dalla Browser Station: anche lei è un container, e per lei `localhost` è sé stessa. Usa sempre l'indirizzo IP.
+`localhost` does not work from Browser Station: it is a container too, and for it `localhost` is itself. Always use the IP address.
 
-## 4. Host su altre VLAN
+## 4. Hosts on other VLANs
 
-Il pacchetto WoL è un broadcast e non attraversa i router. Ci sono due strade.
+The WoL packet is a broadcast and does not cross routers. There are two ways.
 
-**A. Collegare il container alla VLAN (consigliata).** In `compose.yaml` attiva i blocchi `vlan20`, uno per VLAN, con un IP libero di quella rete. Il NAS deve avere una scheda o un virtual switch su quella VLAN, con la porta dello switch in trunk. Lascia vuoto *Broadcast address*: l'app invia su tutte le reti collegate, elencate in *Settings*. L'app sarà raggiungibile anche da quella VLAN: limitala con il firewall se serve.
+**A. Attach the container to the VLAN (recommended).** In `compose.yaml` enable the `vlan20` blocks, one per VLAN, with a free IP of that network. The NAS must have an adapter or a virtual switch on that VLAN, with the switch port in trunk mode. Leave *Broadcast address* empty: the application sends on all the attached networks, listed in *Settings*. The application will also be reachable from that VLAN: restrict it with the firewall if needed.
 
-**B. Far inoltrare il broadcast al router.** In *Network options* dell'host inserisci il broadcast della sua VLAN, es. `192.168.20.255`. Su un router Linux/OpenWrt (kernel 5.0 o successivo) abilita l'inoltro sull'interfaccia **da cui arriva** il pacchetto, cioè quella della LAN di Local-WoL:
+**B. Let the router forward the broadcast.** In the *Network options* of the host enter the broadcast address of its VLAN, e.g. `192.168.20.255`. On a Linux/OpenWrt router (kernel 5.0 or later) enable forwarding on the interface the packet **comes from**, that is the one of the LAN of Local-WoL:
 
 ```sh
 sysctl -w net.ipv4.conf.all.bc_forwarding=1
-sysctl -w net.ipv4.conf.br-lan.bc_forwarding=1     # br-lan = interfaccia verso Local-WoL
+sysctl -w net.ipv4.conf.br-lan.bc_forwarding=1     # br-lan = interface towards Local-WoL
 ```
 
-Rendi permanenti i valori in `/etc/sysctl.conf` e consenti nel firewall solo UDP porta 9 dall'IP di Local-WoL verso quella VLAN.
+Make the values permanent in `/etc/sysctl.conf` and allow in the firewall only UDP port 9 from the IP of Local-WoL to that VLAN.
 
-In entrambi i casi il controllo acceso/spento richiede che Local-WoL possa raggiungere l'host con ping o sulla porta TCP scelta. Windows di solito blocca il ping: usa la porta 3389 se Desktop remoto è attivo.
+In both cases the online check requires that Local-WoL can reach the host with ping or on the chosen TCP port. Windows usually blocks ping: use port 3389 if Remote Desktop is on.
 
-Per verificare l'arrivo del pacchetto, su una macchina della VLAN di destinazione: `tcpdump -ni eth0 udp port 9`.
+To verify that the packet arrives, on a machine of the destination VLAN: `tcpdump -ni eth0 udp port 9`.
+
+## Online check
+
+Each host has an *Online check*. The address can be an IP or a host name: the name is asked to the DNS at every check, so it also works if DHCP changes the address.
+
+| | Ping | TCP port |
+|---|---|---|
+| What it does | One ICMP echo request, waits up to 1 second | Opens a connection to the port, waits up to 1.5 seconds |
+| On if | The host answers the ping | The port accepts the connection |
+| Limits | Windows and many firewalls block incoming ping | Needs a port that is really open: a closed port counts as off |
+| Shows that | The network of the host is up | The service is ready, e.g. 3389 = Remote Desktop, 22 = SSH |
+
+**When the check runs**
+- **After a WoL:** before sending, it checks whether the host is already on. Then it sends the packet and checks again every 3 seconds, up to `WAKE_TIMEOUT_SECONDS` (180). The result goes to the history and to Telegram.
+- **On the Hosts page:** while the page is open and visible, the state is updated every 10 seconds, every 2 during a wake. Answers are reused for 8 seconds across pages open at the same time.
+- **With the page closed** no check runs, and changes of state are neither recorded nor notified.
+
+**DNS.** With its own LAN IP the container uses the DNS servers of the NAS. For short names, such as `pc-office` instead of `pc-office.home.lan`, add `dns_search: [home.lan]` to the compose file. `.local` names (mDNS) and Windows NetBIOS names are not resolved: use the name registered in the DNS of the router, or the IP.
 
 ## 5. Telegram
 
-1. L'amministratore crea un bot con @BotFather e incolla il token in *Settings*. Usa un bot dedicato, non condiviso con altri programmi.
-2. Ogni utente collega la propria chat da *Account > Connect Telegram*.
+1. The administrator creates a bot with @BotFather and pastes the token in *Settings*. Use a dedicated bot, not shared with other programs.
+2. Each user connects their own chat from *Account > Connect Telegram*.
 
-Arriva un messaggio all'invio e uno con l'esito. Se l'host è già acceso o non ha un controllo configurato, il messaggio è uno solo. Il container deve poter raggiungere `api.telegram.org`.
+One message arrives when the packet is sent and one with the result. If the host is already on or has no check, there is only one message. The container must be able to reach `api.telegram.org`.
 
-## Come si comporta
+## How it behaves
 
-- **Esito**: *OK* se l'host risponde entro il tempo massimo o era già acceso, *KO* se non risponde o l'invio fallisce, *Sent* se manca il controllo online e l'esito non è verificabile.
-- **Riservatezza**: ciascuno vede solo i propri host, pianificazioni e storico. L'app non li mostra nemmeno all'amministratore; chi amministra il NAS può però leggere il file del database.
-- **Pianificazioni**: se il container è fermo all'ora prevista, l'accensione viene recuperata solo entro 5 minuti. Un orario che non esiste per il passaggio all'ora legale (es. 02:30) viene eseguito un'ora dopo.
-- **CSV**: gli host con un MAC già presente vengono aggiornati, e le colonne assenti dal file mantengono il valore attuale; se una riga è sbagliata non viene importato nulla.
+- **Result**: *OK* if the host answers within the time limit or was already on, *KO* if it does not answer or sending fails, *Sent* if there is no online check and the result cannot be verified.
+- **Privacy**: everyone sees only their own hosts, schedules and history. The application does not show them even to the administrator; whoever administers the NAS can however read the database file.
+- **Schedules**: if the container is stopped at the scheduled time, the wake is recovered only within 5 minutes; otherwise it is recorded as missed in the history and notified on Telegram, even if the stop lasted several days (up to 31). A time that does not exist because of daylight saving (e.g. 02:30) runs one hour later.
+- **Language and theme**: each user chooses them in *Account*. When automatic, they follow the browser and the device. The container log and the recovery commands are always in English.
+- **CSV**: hosts whose MAC already exists are updated, and columns missing from the file keep their current value; if a line is wrong, nothing is imported.
 
-## Variabili
+## Variables
 
-| Nome | Predefinito | Significato |
+| Name | Default | Meaning |
 |---|---|---|
-| `PORT`, `BIND_ADDRESS` | `443`, `0.0.0.0` | Dove ascolta l'app |
-| `HTTPS` | `true` | `false` solo dietro un reverse proxy HTTPS |
-| `HTTP_REDIRECT_PORT` | spento | Porta che rimanda da `http://` a `https://` |
-| `TLS_NAMES` | vuoto | Nomi DNS da includere nel certificato generato |
-| `TZ` | `UTC` | Fuso orario delle pianificazioni |
-| `ADMIN_USERNAME`, `ADMIN_PASSWORD` | `local-admin`, generata | Usate solo al primo avvio: cambiarle dopo non modifica gli account esistenti |
-| `REQUIRE_2FA` | `true` | Se `false`, il codice TOTP è facoltativo |
-| `COOKIE_SECURE` | `true` | Accesso solo in HTTPS |
-| `TRUST_PROXY` | `false` | `true` solo dietro un reverse proxy, per leggere l'IP del client |
-| `WAKE_TIMEOUT_SECONDS` | `180` | Attesa massima della risposta |
-| `SESSION_HOURS` | `12` | Dopo quanto tempo bisogna accedere di nuovo |
-| `LOG_RETENTION_DAYS` | `365` | Conservazione dello storico |
-| `WOL_INTERFACES` | tutte | Limita l'invio automatico, es. `qvs0,qvs1` |
-| `PUID`, `PGID` | `1000` | Utente proprietario dei dati |
+| `PORT`, `BIND_ADDRESS` | `443`, `0.0.0.0` | Where the application listens |
+| `HTTPS` | `true` | `false` only behind an HTTPS reverse proxy |
+| `HTTP_REDIRECT_PORT` | off | Port that redirects from `http://` to `https://` |
+| `TLS_NAMES` | empty | DNS names to include in the generated certificate |
+| `TZ` | `UTC` | Time zone of the schedules |
+| `ADMIN_USERNAME`, `ADMIN_PASSWORD` | `local-admin`, generated | Used only at the first start: changing them later does not affect existing accounts |
+| `REQUIRE_2FA` | `true` | If `false`, the TOTP code is optional |
+| `COOKIE_SECURE` | `true` | Sign-in only over HTTPS |
+| `TRUST_PROXY` | `false` | `true` only behind a reverse proxy, to read the client IP |
+| `WAKE_TIMEOUT_SECONDS` | `180` | Longest wait for an answer |
+| `SESSION_HOURS` | `12` | After how long you have to sign in again |
+| `LOG_RETENTION_DAYS` | `365` | How long the history is kept |
+| `WOL_INTERFACES` | all | Limits automatic sending, e.g. `qvs0,qvs1` |
+| `PUID`, `PGID` | `1000` | User that owns the data |
 
-## Manutenzione
+## Maintenance
 
-- **Aggiornamento**: pubblica la nuova immagine, scaricala dal NAS e ricrea l'applicazione. I dati restano nella cartella.
-- **Passaggio da WoL Panel 1.0.0**: elimina la vecchia applicazione da Container Station, rinomina la cartella dati `wol-panel` in `local-wol` e crea quella nuova. Utenti, host e storico restano. Gli utenti dovranno solo accedere di nuovo.
-- **Backup**: ferma il container e copia la cartella `local-wol`. Contiene la chiave HTTPS, il token Telegram e i segreti TOTP in chiaro: trattala come riservata.
-- **Password temporanea non visibile, o amministratore bloccato fuori** (password o telefono persi): collegati al NAS in SSH ed esegui
+- **Update**: publish the new image, download it on the NAS and recreate the application. The data stays in the folder. After the update, check the version at the bottom of the page.
+- **Moving from WoL Panel 1.0.0**: delete the old application from Container Station, rename the data folder `wol-panel` to `local-wol` and create the new one. Users, hosts and history are kept. Users only have to sign in again.
+- **Backup**: stop the container and copy the `local-wol` folder. It contains the HTTPS key, the Telegram token and the TOTP secrets in clear text: treat it as confidential.
+- **Temporary password not visible, or administrator locked out** (lost password or phone): connect to the NAS over SSH and run
 
   ```sh
   docker exec local-wol python -m localwol.cli list-users
   docker exec local-wol python -m localwol.cli reset-user local-admin
   ```
 
-  Il primo comando elenca gli account. Il secondo stampa una nuova password temporanea e toglie la 2FA, che verrà configurata di nuovo all'accesso. Un account creato da una versione precedente alla 1.1.2 si chiama `admin`.
-- **Ripartire da zero** (si perdono utenti, host e storico): elimina l'applicazione, svuota la cartella `local-wol` e crea di nuovo l'applicazione.
-- **Test**: `pip install -r requirements.txt pytest && python -m pytest`
+  The first command lists the accounts. The second prints a new temporary password and removes 2FA, which is set up again at the next sign-in. An account created by a version earlier than 1.1.2 is called `admin`.
+- **Starting from scratch** (users, hosts and history are lost): delete the application, empty the `local-wol` folder and create the application again.
+- **Adding a language**: copy `localwol/it.py`, translate the texts and register the language in `localwol/i18n.py`. The tests report missing texts.
+- **Tests**: `pip install -r requirements.txt pytest && python -m pytest`

@@ -1,21 +1,21 @@
 {% extends 'base.html' %}{% from 'macros.html' import token with context %}
-{% block title %}History{% endblock %}
+{% block title %}{{ _('History') }}{% endblock %}
 {% set nav = 'history' %}
 {% block main %}
-<h1>History</h1>
+<h1>{{ _('History') }}</h1>
 {% if items %}
 <ul class="list log">
   {% for r in items %}
   <li>
-    <span class="outcome {{ r.outcome }}">{{ {'ok': 'OK', 'ko': 'KO', 'sent': 'Sent', 'pending': 'Waking'}[r.outcome] }}</span>
-    <div class="who"><strong>{{ r.host_name }}</strong><span>{{ r.detail or 'Waiting for an answer' }}</span></div>
-    <div class="address"><span>{{ r.created_at|when }}</span><span>{{ 'Schedule' if r.source == 'schedule' else 'WoL button' }}</span></div>
+    <span class="outcome {{ r.outcome }}">{{ {'ok': 'OK', 'ko': 'KO', 'sent': _('Sent'), 'pending': _('Waking')}[r.outcome] }}</span>
+    <div class="who"><strong>{{ r.host_name }}</strong><span>{{ r.detail|result or _('Waiting for an answer') }}</span></div>
+    <div class="address"><span>{{ r.created_at|when }}</span><span>{{ _('Schedule') if r.source == 'schedule' else _('WoL button') }}</span></div>
   </li>
   {% endfor %}
 </ul>
-{% if older %}<p><a class="button" href="{{ url_for('history', before=older) }}">Show older</a></p>{% endif %}
+{% if older %}<p><a class="button" href="{{ url_for('history', before=older) }}">{{ _('Show older') }}</a></p>{% endif %}
 {% else %}
-<div class="empty"><p>Nothing here yet. Every wake you start or schedule is listed with its result.</p></div>
+<div class="empty"><p>{{ _('Nothing here yet. Every wake you start or schedule is listed with its result.') }}</p></div>
 {% endif %}
-<p class="aside">Entries are kept for {{ cfg.log_days }} days. Only you can see yours.</p>
+<p class="aside">{{ _('Entries are kept for {count} days. Only you can see yours.', count=cfg.log_days) }}</p>
 {% endblock %}

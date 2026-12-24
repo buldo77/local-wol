@@ -7,6 +7,22 @@ if (https && location.protocol !== "https:") https.hidden = false;
 const current = document.querySelector("nav [aria-current]");
 if (current) current.parentElement.scrollLeft = current.offsetLeft - 16;
 
+// Field help: the "?" button shows or hides the explanation under the field.
+document.addEventListener("click", (event) => {
+  const button = event.target.closest(".tip");
+  if (!button) return;
+  const open = button.getAttribute("aria-expanded") !== "true";
+  button.setAttribute("aria-expanded", String(open));
+  document.getElementById(button.getAttribute("aria-controls")).hidden = !open;
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  for (const button of document.querySelectorAll('.tip[aria-expanded="true"]')) {
+    button.setAttribute("aria-expanded", "false");
+    document.getElementById(button.getAttribute("aria-controls")).hidden = true;
+  }
+});
+
 document.addEventListener("submit", (event) => {
   const text = event.target.dataset.confirm;
   if (text && !confirm(text)) event.preventDefault();
@@ -27,16 +43,18 @@ const list = document.getElementById("hosts");
 if (list) {
   const headers = { Accept: "application/json", "X-CSRF-Token": csrf };
   const seen = {}; // last wake id known when the page opened: older results are history
+  const texts = JSON.parse(list.dataset.texts);
   let first = true, timer, latest = 0;
 
   const describe = (host, checked) => {
     const wake = host.wake;
-    if (wake && wake.outcome === "pending") return ["waking", `Waking, ${wake.seconds} s`, ""];
+    if (wake && wake.outcome === "pending") return ["waking", texts.waking.replace("{seconds}", wake.seconds), ""];
     const fresh = wake && wake.id !== seen.id;
-    if (host.online) return ["on", fresh && wake.outcome === "ok" ? wake.detail : "On", "good"];
+    if (host.online) return ["on", fresh && wake.outcome === "ok" ? wake.detail : texts.on, "good"];
+    if (host.error) return ["", host.error, "bad"];
     if (fresh && wake.outcome === "ko") return ["", wake.detail, "bad"];
-    if (fresh && wake.outcome === "sent") return ["", "Packet sent", ""];
-    return ["", checked ? "Off" : "No online check", ""];
+    if (fresh && wake.outcome === "sent") return ["", texts.sent, ""];
+    return ["", checked ? texts.off : texts.none, ""];
   };
 
   const draw = (state) => {
@@ -52,6 +70,9 @@ if (list) {
       const label = row.querySelector(".state");
       label.className = `state ${tone}`;
       if (label.textContent !== text) label.textContent = text;
+      const address = row.querySelector(".address span");
+      const shown = host.resolved ? `${row.dataset.address} (${host.resolved})` : address.textContent;
+      if (address.textContent !== shown) address.textContent = shown;
       row.querySelector(".wol").disabled = look === "waking";
       busy = busy || look === "waking";
     }
@@ -78,7 +99,7 @@ if (list) {
     row.className = "host waking";
     row.querySelector(".wol").disabled = true;
     label.className = "state";
-    label.textContent = "Sending packet";
+    label.textContent = texts.sending;
     try {
       const response = await fetch(event.target.action, { method: "POST", headers });
       if (!response.ok) return location.reload();
@@ -87,7 +108,7 @@ if (list) {
       row.className = "host";
       row.querySelector(".wol").disabled = false;
       label.className = "state bad";
-      label.textContent = "The application cannot be reached. Check your connection or VPN";
+      label.textContent = texts.lost;
     }
   });
   document.addEventListener("visibilitychange", refresh);

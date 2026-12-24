@@ -21,7 +21,10 @@ CREATE TABLE IF NOT EXISTS users (
   telegram_chat_id TEXT,
   telegram_code TEXT,
   created_at INTEGER NOT NULL,
-  last_login INTEGER
+  last_login INTEGER,
+  lang TEXT NOT NULL DEFAULT '',
+  browser_lang TEXT NOT NULL DEFAULT '',
+  theme TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS recovery_codes (
   id INTEGER PRIMARY KEY,
@@ -69,6 +72,8 @@ CREATE INDEX IF NOT EXISTS wake_log_user ON wake_log (user_id, id DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS wake_log_pending ON wake_log (host_id) WHERE outcome = 'pending';
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
+# Columns of `users` added after the first release. An empty value follows the browser or the device.
+USER_COLUMNS = ("lang", "browser_lang", "theme")
 
 
 def connect(path):
@@ -150,6 +155,10 @@ def init(cfg):
     with session(cfg.db_path) as conn:
         conn.execute("PRAGMA journal_mode = WAL")
         conn.executescript(SCHEMA)
+        existing = {r["name"] for r in conn.execute("PRAGMA table_info(users)")}
+        for column in USER_COLUMNS:
+            if column not in existing:
+                conn.execute(f"ALTER TABLE users ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
         conn.execute(
             "UPDATE wake_log SET outcome = 'ko', detail = 'Interrupted: the application restarted', "
             "finished_at = ? WHERE outcome = 'pending'",

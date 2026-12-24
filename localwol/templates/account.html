@@ -1,27 +1,38 @@
-{% extends 'base.html' %}{% from 'macros.html' import token with context %}
-{% block title %}Account{% endblock %}{% block width %}narrow{% endblock %}
+{% extends 'base.html' %}{% from 'macros.html' import token, field, tip_button, tip_text with context %}
+{% block title %}{{ _('Account') }}{% endblock %}{% block width %}narrow{% endblock %}
 {% set nav = 'account' %}
 {% block main %}
-<h1>Account</h1>
-<section><h2>Telegram notifications</h2>
+<h1>{{ _('Account') }}</h1>
+<section><h2>{{ _('Language and appearance') }}</h2>
+<form method="post" action="{{ url_for('preferences') }}" class="stack">{{ token() }}
+  {% call field('lang', _('Language'), _('Language of the pages and of your Telegram messages. Automatic follows the language of the browser.')) %}
+  <select id="f-lang" aria-describedby="help-lang" name="lang"><option value="">{{ _('Automatic') }}</option>{% for code, name in languages.items() %}<option value="{{ code }}" lang="{{ code }}" {% if user.lang == code %}selected{% endif %}>{{ name }}</option>{% endfor %}</select>
+  {% endcall %}
+  {% call field('theme', _('Theme'), _('Colours of the pages. Automatic follows the setting of the phone or computer you are using.')) %}
+  <select id="f-theme" aria-describedby="help-theme" name="theme">{% for value, label in [('', 'Automatic'), ('light', 'Light'), ('dark', 'Dark')] %}<option value="{{ value }}" {% if user.theme == value %}selected{% endif %}>{{ _(label) }}</option>{% endfor %}</select>
+  {% endcall %}
+  <div class="actions"><button class="primary">{{ _('Save preferences') }}</button></div>
+</form>
+</section>
+<section><h2>{{ _('Telegram notifications') }}</h2>
 {% if user.telegram_chat_id %}
-<p>Connected{% if bot %} through @{{ bot }}{% endif %}. You receive a message for every wake and its result.</p>
-<form method="post" action="{{ url_for('account_telegram') }}" class="actions">{{ token() }}<button name="action" value="test">Send test message</button><button class="danger" name="action" value="disconnect">Disconnect</button></form>
+<p>{% if bot %}{{ _('Connected through @{bot}.', bot=bot) }}{% else %}{{ _('Connected.') }}{% endif %} {{ _('You receive a message for every wake and its result.') }}</p>
+<form method="post" action="{{ url_for('account_telegram') }}" class="actions">{{ token() }}<button name="action" value="test">{{ _('Send test message') }}</button><button class="danger" name="action" value="disconnect">{{ _('Disconnect') }}</button></form>
 {% elif not telegram_ready %}
-<p>{% if user.is_admin %}Set up the bot first, in <a href="{{ url_for('settings') }}">Settings</a>.{% else %}Not available yet: an administrator has to set up the bot.{% endif %}</p>
+<p>{% if user.is_admin %}{{ rich('Set up the bot first, in <a href="{url}">Settings</a>.', url=url_for('settings')) }}{% else %}{{ _('Not available yet: an administrator has to set up the bot.') }}{% endif %}</p>
 {% elif user.telegram_code %}
 <ol class="steps">
-  <li><a href="https://t.me/{{ bot }}?start={{ user.telegram_code }}" target="_blank" rel="noopener">Open @{{ bot }} in Telegram</a> and press Start. If nothing happens, send it this message: <code>/start {{ user.telegram_code }}</code></li>
-  <li>Come back here.
-  <form method="post" action="{{ url_for('account_telegram') }}" class="actions">{{ token() }}<button class="primary" name="action" value="finish">Finish connecting</button></form></li>
+  <li><a href="https://t.me/{{ bot }}?start={{ user.telegram_code }}" target="_blank" rel="noopener">{{ _('Open @{bot} in Telegram', bot=bot) }}</a> {{ _('and press Start. If nothing happens, send it this message:') }} <code>/start {{ user.telegram_code }}</code></li>
+  <li>{{ _('Come back here.') }}
+  <form method="post" action="{{ url_for('account_telegram') }}" class="actions">{{ token() }}<button class="primary" name="action" value="finish">{{ _('Finish connecting') }}</button></form></li>
 </ol>
 {% else %}
-<p>Get a message when a host is woken and when it answers, or does not.</p>
-<form method="post" action="{{ url_for('account_telegram') }}">{{ token() }}<button class="primary" name="action" value="start">Connect Telegram</button></form>
+<p>{{ _('Get a message when a host is woken and when it answers, or does not.') }}</p>
+<form method="post" action="{{ url_for('account_telegram') }}">{{ token() }}<button class="primary" name="action" value="start">{{ _('Connect Telegram') }}</button></form>
 {% endif %}
 </section>
-<section><h2>Password</h2><p><a class="button" href="{{ url_for('password') }}">Change password</a></p></section>
-<section><h2>Two-factor authentication</h2>
-<p>{% if user.totp_secret %}On, with {{ codes_left }} recovery codes left.{% else %}Off.{% endif %}</p>
-<p><a class="button" href="{{ url_for('two_factor') }}">{{ 'Change authenticator' if user.totp_secret else 'Turn on' }}</a></p></section>
+<section><h2>{{ _('Password') }}</h2><p><a class="button" href="{{ url_for('password') }}">{{ _('Change password') }}</a></p></section>
+<section><h2>{{ _('Two-factor authentication') }}</h2>
+<p>{% if user.totp_secret %}{{ _('On, with {count} recovery codes left.', count=codes_left) }}{% else %}{{ _('Off.') }}{% endif %}</p>
+<p><a class="button" href="{{ url_for('two_factor') }}">{{ _('Change authenticator') if user.totp_secret else _('Turn on') }}</a></p></section>
 {% endblock %}
