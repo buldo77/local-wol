@@ -82,7 +82,7 @@ Each host has an *Online check*. The address can be an IP or a host name: the na
 | Shows that | The network of the host is up | The service is ready, e.g. 3389 = Remote Desktop, 22 = SSH |
 
 **When the check runs**
-- **After a WoL:** before sending, it checks whether the host is already on. Then it sends the packet and checks again every 3 seconds, up to `WAKE_TIMEOUT_SECONDS` (180). The result goes to the history and to Telegram.
+- **After a WoL:** before sending, it checks whether the host is already on. Then it sends the packet and checks again every 3 seconds, up to `WAKE_TIMEOUT_SECONDS` (180) or the *Longest wait* set for that host. The result goes to the history and to Telegram.
 - **On the Hosts page:** while the page is open and visible, the state is updated every 10 seconds, every 2 during a wake. Answers are reused for 8 seconds across pages open at the same time.
 - **With the page closed** no check runs, and changes of state are neither recorded nor notified.
 
@@ -90,10 +90,47 @@ Each host has an *Online check*. The address can be an IP or a host name: the na
 
 ## 5. Telegram
 
-1. The administrator creates a bot with @BotFather and pastes the token in *Settings*. Use a dedicated bot, not shared with other programs.
-2. Each user connects their own chat from *Account > Connect Telegram*.
+Main steps to receive notifications:
 
-One message arrives when the packet is sent and one with the result. If the host is already on or has no check, there is only one message. The container must be able to reach `api.telegram.org`.
+1. In Telegram create a bot with @BotFather (`/newbot`) and copy the token. Use a dedicated bot, not shared with other programs.
+2. In Local-WoL, as administrator, save the token in *Settings > Telegram bot*.
+3. Each user connects their own chat from *Account > Connect Telegram*.
+4. Verify with *Send test message*.
+
+One message arrives when the packet is sent and one with the result. If the host is already on or has no check, there is only one message. Hosts woken together, by a group or a schedule, share the first message. In *Account* each user chooses whether to receive every message, errors only or schedules only.
+
+Each user sees in *Account* only the errors of their own messages. Administrators see in *Settings* the general problems of the bot, such as an invalid token or Telegram not reachable, without hosts or data of other users. The container must be able to reach `api.telegram.org`.
+
+## 6. Backup
+
+Only administrators see the *Backup* page. A new installation, or one updated from an earlier version, makes a backup every day at 03:00 in `local-wol/backups` and keeps the last 7. From the page you change time, number of copies and places:
+
+| Place | What it needs |
+|---|---|
+| Folder of the NAS | `/data/backups` (default) or another folder connected to `/backup` |
+| Network share (SMB) | Server, share, username and password. Nothing has to be mounted on the NAS |
+| S3 compatible storage | Address, region, an existing bucket, a key that can write, list and delete |
+
+The default folder is on the same disk as the data: it helps after a mistake, not after a failure of the NAS. For that, add a share or an S3 storage.
+
+**Another folder of the NAS.** Create it, for example `local-wol` in the `Backup` shared folder, remove the `#` from this line of the compose file, recreate the application and write `/backup` in the *Backup* page:
+
+```yaml
+      - /share/Backup/local-wol:/backup
+```
+
+At startup, if Local-WoL cannot write there, the container becomes the owner of that folder, but not of the files already in it.
+
+**What it contains.** Data of all users, HTTPS key, Telegram token, 2FA keys and the passwords of the backup places. Without an *Encryption password* anyone who has the file can read them: set one for shares and S3. If you lose that password, the backup is lost. The passwords of the places are stored in clear text in the database, because Local-WoL needs them to connect.
+
+**Restore.** With the file in `local-wol/backups`, over SSH:
+
+```sh
+docker exec -it local-wol python -m localwol.cli restore local-wol-20261224-030000.zip
+docker restart local-wol
+```
+
+The file is checked first, and the password is asked if it is encrypted (`.zip.enc`). The data is replaced at the restart; the previous data is kept in `local-wol/before-restore-<date>`. On a new NAS, install the application, start it once, copy the file to that folder and do the same.
 
 ## How it behaves
 
@@ -101,7 +138,9 @@ One message arrives when the packet is sent and one with the result. If the host
 - **Privacy**: everyone sees only their own hosts, schedules and history. The application does not show them even to the administrator; whoever administers the NAS can however read the database file.
 - **Schedules**: if the container is stopped at the scheduled time, the wake is recovered only within 5 minutes; otherwise it is recorded as missed in the history and notified on Telegram, even if the stop lasted several days (up to 31). A time that does not exist because of daylight saving (e.g. 02:30) runs one hour later.
 - **Language and theme**: each user chooses them in *Account*. When automatic, they follow the browser and the device. The container log and the recovery commands are always in English.
-- **CSV**: hosts whose MAC already exists are updated, and columns missing from the file keep their current value; if a line is wrong, nothing is imported.
+- **Groups**: a user can put their own hosts in groups and wake them together. A schedule can wake several hosts and groups.
+- **Longest wait**: each user sets it for their own hosts; if empty, `WAKE_TIMEOUT_SECONDS` applies.
+- **CSV**: each user chooses the separator of the exported file in *Account*. Hosts whose MAC already exists are updated, and columns missing from the file keep their current value; if a line is wrong, nothing is imported.
 
 ## Variables
 
@@ -116,7 +155,7 @@ One message arrives when the packet is sent and one with the result. If the host
 | `REQUIRE_2FA` | `true` | If `false`, the TOTP code is optional |
 | `COOKIE_SECURE` | `true` | Sign-in only over HTTPS |
 | `TRUST_PROXY` | `false` | `true` only behind a reverse proxy, to read the client IP |
-| `WAKE_TIMEOUT_SECONDS` | `180` | Longest wait for an answer |
+| `WAKE_TIMEOUT_SECONDS` | `180` | Longest wait for an answer, for the hosts that do not have their own |
 | `SESSION_HOURS` | `12` | After how long you have to sign in again |
 | `LOG_RETENTION_DAYS` | `365` | How long the history is kept |
 | `WOL_INTERFACES` | all | Limits automatic sending, e.g. `qvs0,qvs1` |
@@ -125,8 +164,9 @@ One message arrives when the packet is sent and one with the result. If the host
 ## Maintenance
 
 - **Update**: publish the new image, download it on the NAS and recreate the application. The data stays in the folder. After the update, check the version at the bottom of the page.
+- **Update to 1.6.0**: the database is converted at the first start, and a copy of the previous one stays in `localwol.db.before-1.6.0`. To go back to 1.5.1, stop the application, delete `localwol.db-wal` and `localwol.db-shm` if present, rename that copy to `localwol.db` and use the previous image. What was changed after the update is lost.
 - **Moving from WoL Panel 1.0.0**: delete the old application from Container Station, rename the data folder `wol-panel` to `local-wol` and create the new one. Users, hosts and history are kept. Users only have to sign in again.
-- **Backup**: stop the container and copy the `local-wol` folder. It contains the HTTPS key, the Telegram token and the TOTP secrets in clear text: treat it as confidential.
+- **Backup**: automatic, see section 6. The `local-wol` folder contains the HTTPS key, the Telegram token and the TOTP secrets in clear text: treat it as confidential.
 - **Temporary password not visible, or administrator locked out** (lost password or phone): connect to the NAS over SSH and run
 
   ```sh

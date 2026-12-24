@@ -2,16 +2,18 @@
 
     python -m localwol.cli list-users
     python -m localwol.cli reset-user NAME
+    python -m localwol.cli restore FILE
 """
+import getpass
 import os
 import sys
 
 from werkzeug.security import generate_password_hash
 
-from . import db
+from . import backup, db
 from .config import Config
 
-USAGE = "Usage: python -m localwol.cli list-users | reset-user USERNAME"
+USAGE = "Usage: python -m localwol.cli list-users | reset-user USERNAME | restore FILE"
 
 
 def run_as_data_owner(path):
@@ -29,8 +31,34 @@ def describe(conn):
                      f"{'' if r['is_active'] else ' (disabled)'}" for r in rows)
 
 
+def restore(cfg, name):
+    """FILE is a path in the container, or the name of a file in the folder of the backups."""
+    path = name if os.path.exists(name) else os.path.join(backup.default_folder(cfg), name)
+    run_as_data_owner(cfg.data_dir)
+    os.umask(0o077)
+    try:
+        password = os.environ.get("BACKUP_PASSWORD", "")
+        with open(path, "rb") as handle:
+            encrypted = handle.read(len(backup.MAGIC)) == backup.MAGIC
+        if encrypted and not password and sys.stdin.isatty():
+            password = getpass.getpass("Password of the backup: ")
+        users, hosts = backup.prepare_restore(cfg, path, password)
+    except backup.BackupError as exc:
+        print(f"{exc}.")
+        return 1
+    except OSError as exc:
+        print(f"{path} cannot be read: {exc.strerror}.")
+        return 1
+    print(f"Backup ready: {users} users, {hosts} hosts. Restart the container to put it in place; the current data "
+          "will be kept in a before-restore folder.")
+    return 0
+
+
 def main(argv):
-    path = Config().db_path
+    cfg = Config()
+    if len(argv) == 2 and argv[0] == "restore":
+        return restore(cfg, argv[1])
+    path = cfg.db_path
     if not os.path.exists(path):
         print(f"No data in {os.path.dirname(path)}: start the application first.")
         return 1

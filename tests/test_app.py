@@ -75,7 +75,7 @@ def finished(app, seconds=5):
 def test_pages_render(app):
     b = Browser(app, "local-admin")
     b.post("/hosts/new", **HOST)
-    b.post("/schedules/new", host_id=1, kind="weekly", days="0", run_time="07:30")
+    b.post("/schedules/new", hosts=1, kind="weekly", days="0", run_time="07:30")
     for url in ("/", "/hosts/new", "/hosts/1", "/hosts/import", "/hosts.csv", "/schedules", "/schedules/new",
                 "/schedules/1", "/history", "/account", "/account/password", "/account/2fa", "/admin/users",
                 "/admin/settings", "/api/state", "/healthz"):
@@ -86,14 +86,14 @@ def test_pages_render(app):
 def test_users_are_isolated(app):
     ann, bob = Browser(app, "ann"), Browser(app, "bob")
     ann.post("/hosts/new", **HOST)
-    ann.post("/schedules/new", host_id=1, kind="weekly", days="0", run_time="07:30")
+    ann.post("/schedules/new", hosts=1, kind="weekly", days="0", run_time="07:30")
     for other in (bob, Browser(app, "local-admin")):
         assert b"PC" not in other.get("/").data
         assert other.get("/api/state").json == {}
         assert other.get("/hosts/1").status_code == 404
         for url in ("/hosts/1", "/hosts/1/wake", "/hosts/1/delete", "/schedules/1/toggle", "/schedules/1/delete"):
             assert other.post(url, **HOST).status_code == 404, url
-        assert other.post("/schedules/new", host_id=1, kind="weekly", days="0",
+        assert other.post("/schedules/new", hosts=1, kind="weekly", days="0",
                           run_time="07:30").status_code == 404
     assert bob.get("/admin/users").status_code == 403
     assert bob.post("/admin/users/new", username="eve").status_code == 403
@@ -219,7 +219,7 @@ def test_scheduler(app, monkeypatch):
     monkeypatch.setattr(app.waker, "start", lambda conn, host, source: started.append(host["name"]))
     b = Browser(app, "ann")
     b.post("/hosts/new", **{**HOST, "broadcast": ""})
-    b.post("/schedules/new", host_id=1, kind="weekly", days="0", run_time="07:30")
+    b.post("/schedules/new", hosts=1, kind="weekly", days="0", run_time="07:30")
     tz = app.cfg.tz
     monday = datetime(2030, 1, 7, 7, 30, 5, tzinfo=tz)
     tick = app.scheduler.tick
@@ -227,13 +227,13 @@ def test_scheduler(app, monkeypatch):
     tick(monday); tick(monday + timedelta(seconds=10)); assert len(started) == 1
     tick(monday + timedelta(days=7)); assert len(started) == 2
     tick(monday + timedelta(days=14, minutes=6)); assert len(started) == 2  # too late: skipped
-    b.post("/schedules/new", host_id=1, kind="once", run_date="2030-02-01", run_time="10:00")
-    b.post("/schedules/new", host_id=1, kind="once", run_date="2030-02-02", run_time="10:00")
+    b.post("/schedules/new", hosts=1, kind="once", run_date="2030-02-01", run_time="10:00")
+    b.post("/schedules/new", hosts=1, kind="once", run_date="2030-02-02", run_time="10:00")
     tick(datetime(2030, 2, 1, 10, 0, 3, tzinfo=tz)); assert len(started) == 3
     tick(datetime(2030, 2, 1, 10, 0, 13, tzinfo=tz)); assert len(started) == 3
     tick(datetime(2030, 2, 3, 12, 0, tzinfo=tz)); assert len(started) == 3
     assert q(app, "SELECT detail FROM wake_log")[0]["detail"].startswith("Missed")
-    assert b.post("/schedules/new", host_id=1, kind="once", run_date="2020-01-01",
+    assert b.post("/schedules/new", hosts=1, kind="once", run_date="2020-01-01",
                   run_time="10:00").status_code == 422
 
 
@@ -310,7 +310,7 @@ def test_daylight_saving_runs_once(app, monkeypatch, start):
     monkeypatch.setattr(app.waker, "start", lambda *_: started.append(1))
     b = Browser(app, "ann")
     b.post("/hosts/new", **HOST)
-    b.post("/schedules/new", host_id=1, kind="weekly", days="6", run_time="02:30")
+    b.post("/schedules/new", hosts=1, kind="weekly", days="6", run_time="02:30")
     for minute in range(12 * 60):
         app.scheduler.tick((start.replace(tzinfo=timezone.utc) + timedelta(minutes=minute)).astimezone(app.cfg.tz))
     assert len(started) == 1
@@ -494,8 +494,8 @@ def test_missed_schedules_are_recorded_and_notified(app, monkeypatch):
     with db.session(app.cfg.db_path) as c:
         db.set_setting(c, "telegram_token", "T")
         c.execute("UPDATE users SET telegram_chat_id = '42' WHERE username = 'ann'")
-    b.post("/schedules/new", host_id=1, kind="weekly", days="0123456", run_time="07:30")
-    b.post("/schedules/new", host_id=1, kind="once", run_date="2030-03-02", run_time="08:00")
+    b.post("/schedules/new", hosts=1, kind="weekly", days="0123456", run_time="07:30")
+    b.post("/schedules/new", hosts=1, kind="once", run_date="2030-03-02", run_time="08:00")
     tz, tick = app.cfg.tz, app.scheduler.tick
     tick(datetime(2030, 3, 1, 7, 0, tzinfo=tz))           # running, then stopped for three days
     tick(datetime(2030, 3, 4, 9, 0, tzinfo=tz))
@@ -535,3 +535,60 @@ def test_telegram_link(app, monkeypatch):
     chats = {r["username"]: r["telegram_chat_id"] for r in q(app, "SELECT * FROM users")}
     assert chats["ann"] == "7" and chats["bob"] is None
     assert token not in Browser(app, "local-admin").get("/admin/settings").text
+
+
+def test_many_hosts_are_woken_together(app, monkeypatch):
+    sent = []
+    monkeypatch.setattr(net, "send_magic", lambda mac, *_: sent.append(mac) or ["10.0.0.255"])
+    monkeypatch.setattr(net, "is_online", lambda *_: False)
+    with db.session(app.cfg.db_path) as c:
+        for n in range(40):
+            c.execute("INSERT INTO hosts (user_id, name, mac, ip, check_method) VALUES (1, ?, ?, '10.0.0.5', 'ping')",
+                      (str(n), str(n)))
+        for host in c.execute("SELECT * FROM hosts").fetchall():
+            app.waker.start(c, host, "schedule")
+    time.sleep(1)  # less than the 2 seconds for which each host is awaited
+    assert len(sent) == 40
+    finished(app)
+
+
+def test_a_solved_name_problem_is_not_reported(app, monkeypatch):
+    calls = []
+
+    def check(*_):
+        calls.append(1)
+        error = "The name pc.lan is not known to the DNS server" if len(calls) == 1 else None
+        return {"online": False, "error": error, "ip": None}
+    monkeypatch.setattr(net, "check", check)
+    monkeypatch.setattr(net, "is_online", lambda *_: False)
+    monkeypatch.setattr(net, "send_magic", lambda *_: ["10.0.0.255"])
+    b = Browser(app, "ann")
+    b.post("/hosts/new", **{**HOST, "ip": "pc.lan", "check_method": "ping"})
+    b.post("/hosts/1/wake")
+    assert finished(app)[0]["detail"] == "No answer within 2 seconds"
+
+
+def test_no_dns_warning_without_a_check(app, monkeypatch):
+    def lookup(*_):
+        raise socket.gaierror(-2, "Name or service not known")
+    monkeypatch.setattr(socket, "getaddrinfo", lookup)
+    b = Browser(app, "ann")
+    assert "not known" not in b.post("/hosts/new", follow=True, **{**HOST, "ip": "pc.lan"}).text
+    page = b.post("/hosts/1", follow=True, **{**HOST, "ip": "pc.lan", "check_method": "ping"}).text
+    assert "not known" in page
+
+
+def test_csv_for_spreadsheets():
+    row = {**dict.fromkeys(forms.FIELDS, ""), "name": "Città", "mac": "00:11:22:aa:bb:cc", "port": 9,
+           "check_method": "none"}
+    raw = forms.export_csv([row]).encode()
+    assert raw.startswith(b"\xef\xbb\xbf") and forms.import_csv(raw)[0]["name"] == "Città"
+    full = "name;mac\n" + "".join(f"h{n};0011220{n:05x}\n" for n in range(forms.MAX_ROWS))
+    assert len(forms.import_csv((full + ";\n").encode())) == forms.MAX_ROWS  # an empty last row is not a host
+    with pytest.raises(forms.Invalid):
+        forms.import_csv((full + "one more;001122ffffff\n").encode())
+
+
+def test_compose_files_have_no_unsupported_limits():
+    for path in Path(__file__).parents[1].glob("compose*.yaml"):
+        assert not re.search(r"^\s*(mem_|cpus|cpu_)", path.read_text(), re.M), path.name

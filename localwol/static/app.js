@@ -28,14 +28,15 @@ document.addEventListener("submit", (event) => {
   if (text && !confirm(text)) event.preventDefault();
 });
 
-// Fields that only matter for one of the radio choices.
+// Fields that only matter for some values of a radio, checkbox or select: "name=value|value".
 for (const field of document.querySelectorAll("[data-when]")) {
-  const [name, value] = field.dataset.when.split("=");
-  const radios = document.querySelectorAll(`input[name="${name}"]`);
+  const [name, wanted] = field.dataset.when.split("=");
+  const values = wanted.split("|");
+  const controls = document.querySelectorAll(`input[name="${name}"], select[name="${name}"]`);
   const update = () => {
-    field.hidden = ![...radios].some((radio) => radio.checked && radio.value === value);
+    field.hidden = ![...controls].some((c) => (c.checked || c.tagName === "SELECT") && values.includes(c.value));
   };
-  radios.forEach((radio) => radio.addEventListener("change", update));
+  controls.forEach((c) => c.addEventListener("change", update));
   update();
 }
 
@@ -44,7 +45,7 @@ if (list) {
   const headers = { Accept: "application/json", "X-CSRF-Token": csrf };
   const seen = {}; // last wake id known when the page opened: older results are history
   const texts = JSON.parse(list.dataset.texts);
-  let first = true, timer, latest = 0;
+  let first = true, timer, latest = 0, failures = 0;
 
   const describe = (host, checked) => {
     const wake = host.wake;
@@ -80,6 +81,16 @@ if (list) {
     return busy;
   };
 
+  // An old state must not look like the current one.
+  const lost = () => {
+    for (const row of list.children) {
+      row.className = "host";
+      const label = row.querySelector(".state");
+      label.className = "state bad";
+      label.textContent = texts.lost;
+    }
+  };
+
   const refresh = async () => {
     clearTimeout(timer);
     if (document.hidden) return;
@@ -88,8 +99,14 @@ if (list) {
     try {
       const response = await fetch("/api/state", { headers });
       if (response.status === 401) return location.reload();
-      if (response.ok && turn === latest && draw(await response.json())) wait = 2000;
-    } catch { /* connection lost: try again later */ }
+      if (!response.ok) throw new Error(response.status);
+      const state = await response.json();
+      failures = 0;
+      if (turn === latest && draw(state)) wait = 2000;
+    } catch {
+      // A single failure can be a phone changing network.
+      if (turn === latest && ++failures > 1) lost();
+    }
     if (turn === latest) timer = setTimeout(refresh, wait);
   };
 

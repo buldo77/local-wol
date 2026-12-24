@@ -8,7 +8,7 @@
   {% for s in items %}
   <li class="{{ '' if s.enabled else 'off' }}">
     <span class="time">{{ s.run_time }}</span>
-    <div class="who"><a href="{{ url_for('edit_schedule', item_id=s.id) }}">{{ s.host_name }}</a>
+    <div class="who"><a href="{{ url_for('edit_schedule', item_id=s.id) }}">{{ s.targets }}</a>
       <span>{% if s.kind == 'once' %}{{ s.run_date|day }}{% elif s.days == '0123456' %}{{ _('Every day') }}{% elif s.days == '01234' %}{{ _('Monday to Friday') }}{% else %}{% for d in s.days %}{{ DAYS[d|int] }}{{ ', ' if not loop.last }}{% endfor %}{% endif %}{% if not s.enabled %} {{ _('(off)') }}{% endif %}</span></div>
     <div class="actions">
       <form method="post" action="{{ url_for('toggle_schedule', item_id=s.id) }}">{{ token() }}<button>{{ _('Turn off') if s.enabled else _('Turn on') }}</button></form>

@@ -20,6 +20,9 @@
     {% call field('check_port', _('TCP port'), _('A port that accepts connections when the host is on: 3389 for Windows Remote Desktop, 22 for SSH, 445 for Windows file sharing, 8006 for Proxmox. A closed port counts as off.'), 'check_method=tcp') %}
     <input id="f-check_port" aria-describedby="help-check_port" name="check_port" value="{{ item.check_port or '' }}" inputmode="numeric" maxlength="5">
     {% endcall %}
+    {% call field('wait', _('Longest wait (seconds)'), _('How long to wait for this host to answer after the wake packet, before reporting KO. From 10 to 900. Leave empty to use the value of the application, {seconds} seconds. Increase it for servers that start slowly.', seconds=cfg.wake_timeout), 'check_method=ping|tcp') %}
+    <input id="f-wait" aria-describedby="help-wait" name="wake_timeout" value="{{ item.wake_timeout or '' }}" inputmode="numeric" maxlength="3" placeholder="{{ cfg.wake_timeout }}">
+    {% endcall %}
   {% endcall %}
   <details {% if item.broadcast or item.port|string != '9' %}open{% endif %}><summary>{{ _('Network options') }}</summary>
     {% call field('broadcast', _('Broadcast address'), _('Where the wake packet is sent. Leave empty to send it on every network Local-WoL is attached to{networks}. For a host on a VLAN that Local-WoL is not attached to, enter the broadcast address of that VLAN, for example 192.168.20.255: the router must be set to forward it.', networks=': ' ~ (networks|map(attribute='network')|join(', ')) if networks else '')) %}
@@ -36,6 +39,6 @@
   <div class="actions"><button class="primary">{{ _('Save host') }}</button><a class="button" href="{{ url_for('index') }}">{{ _('Cancel') }}</a></div>
 </form>
 {% if item.id %}
-<form method="post" action="{{ url_for('delete_host', host_id=item.id) }}" class="apart" data-confirm="{{ _('Delete this host and its schedules?') }}">{{ token() }}<button class="danger">{{ _('Delete host') }}</button></form>
+<form method="post" action="{{ url_for('delete_host', host_id=item.id) }}" class="apart" data-confirm="{{ _('Delete this host, also from groups and schedules?') }}">{{ token() }}<button class="danger">{{ _('Delete host') }}</button></form>
 {% endif %}
 {% endblock %}

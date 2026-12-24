@@ -30,6 +30,7 @@ class Config:
     wake_timeout: int = field(default_factory=lambda: _int("WAKE_TIMEOUT_SECONDS", 180))
     log_days: int = field(default_factory=lambda: _int("LOG_RETENTION_DAYS", 365))
     interfaces: str = field(default_factory=lambda: os.environ.get("WOL_INTERFACES") or "")
+    backup_mount: str = "/backup"
     background: bool = True
 
     @property

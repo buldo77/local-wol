@@ -9,8 +9,10 @@ from .i18n import Explained, Msg
 from .net import normalize_mac
 from .wake import slot
 
-FIELDS = ["name", "mac", "ip", "broadcast", "port", "check_method", "check_port", "notes"]
+FIELDS = ["name", "mac", "ip", "broadcast", "port", "check_method", "check_port", "notes", "wake_timeout"]
 MAX_ROWS = 1000
+WAIT = (10, 900)  # seconds; a wake keeps a thread busy while it waits
+SEPARATORS = {"comma": ",", "semicolon": ";", "tab": "\t", "pipe": "|"}
 
 
 class Invalid(Explained):
@@ -49,6 +51,16 @@ def _address(text):
     return name
 
 
+def separator(choice, custom):
+    """The character to store for the choice of the user, or an empty text for automatic."""
+    if choice != "custom":
+        return SEPARATORS.get(choice, "")
+    # Letters, digits and the characters of the column names and of quoting would make the file unreadable.
+    if len(custom) != 1 or custom.isalnum() or custom in "_\"' " or not custom.isprintable():
+        raise Invalid("The separator must be a single character, not a letter, a digit, a space, a quote or _")
+    return custom
+
+
 def host(data):
     get = lambda key: " ".join(str(data.get(key) or "").split())
     name, ip, broadcast = get("name"), get("ip"), get("broadcast")
@@ -74,12 +86,15 @@ def host(data):
     notes = get("notes")
     if len(notes) > 200:
         raise Invalid("Notes can have up to 200 characters")
+    wait = get("wake_timeout")
+    if wait and (not re.fullmatch(r"[0-9]{1,4}", wait) or not WAIT[0] <= int(wait) <= WAIT[1]):
+        raise Invalid("The longest wait must be from {low} to {high} seconds, or empty", low=WAIT[0], high=WAIT[1])
     return {
         "name": name, "mac": mac, "ip": ip, "broadcast": broadcast,
         "port": _port(get("port") or "9", Msg("WoL port")),
         "check_method": method,
         "check_port": _port(get("check_port"), Msg("TCP port")) if method == "tcp" else None,
-        "notes": notes,
+        "notes": notes, "wake_timeout": int(wait) if wait else None,
     }
 
 
@@ -114,9 +129,10 @@ def last_run_for(run_time, tz):
     return today if slot(today, run_time, tz) <= now else ""
 
 
-def export_csv(rows):
+def export_csv(rows, delimiter=","):
     out = io.StringIO()
-    writer = csv.writer(out)
+    out.write("\ufeff")  # without this mark Excel shows accented letters wrong
+    writer = csv.writer(out, delimiter=delimiter)
     writer.writerow(FIELDS)
     for row in rows:
         cells = ["" if row[f] is None else str(row[f]) for f in FIELDS]
@@ -133,17 +149,18 @@ def _with_current(values, columns, existing):
     return {**{f: current[f] for f in FIELDS if f not in columns}, **values} if current else values
 
 
-def import_csv(raw, existing=None):
+def import_csv(raw, existing=None, preferred=""):
     """Return the valid hosts, or raise Invalid listing every wrong line.
 
     `existing` maps MAC to host: columns missing from the file keep their current value.
+    `preferred` is the separator chosen by the user; the common ones are recognised anyway.
     """
     try:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
         text = raw.decode("cp1252", errors="replace")
     header = text.split("\n", 1)[0]
-    delimiter = max(",;\t", key=header.count)
+    delimiter = max(preferred + ",;\t|", key=header.count)
     reader = csv.DictReader(io.StringIO(text, newline=""), delimiter=delimiter)
     try:
         columns = [(c or "").strip().lower() for c in reader.fieldnames or []]
@@ -152,11 +169,11 @@ def import_csv(raw, existing=None):
         reader.fieldnames = columns
         hosts, errors, seen = [], [], {}
         for row in reader:
-            if len(hosts) >= MAX_ROWS:
-                raise Invalid("A file can contain up to {count} hosts", count=MAX_ROWS)
             values = {k: v for k, v in row.items() if k in FIELDS and isinstance(v, str)}
             if not any(v.strip() for v in values.values()):
                 continue
+            if len(hosts) >= MAX_ROWS:
+                raise Invalid("A file can contain up to {count} hosts", count=MAX_ROWS)
             values = {k: v[1:] if v[:1] == "'" and v[1:2] in tuple("=+-@") else v for k, v in values.items()}
             try:
                 item = host(_with_current(values, columns, existing or {}))

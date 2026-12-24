@@ -15,9 +15,9 @@ from werkzeug.exceptions import NotFound
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from . import __version__, db, forms, i18n, net, telegram
+from . import __version__, backup, db, forms, i18n, net, telegram
 from .i18n import Msg
-from .wake import Scheduler, Waker
+from .wake import Scheduler, Waker, slot
 
 DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 PUBLIC = {"static", "healthz", "login", "login_code"}
@@ -25,6 +25,7 @@ MIN_PASSWORD = 10
 CLOCK_SEARCH = 40  # steps of 30 s: clocks up to 20 minutes apart are recognised
 PAGE = 50
 THEMES = ("light", "dark")  # anything else follows the device
+NOTIFY = ("errors", "schedules")  # anything else is every message
 PREFERENCES = ("lang", "theme")
 
 
@@ -54,6 +55,7 @@ class Throttle:
 
 def create_app(cfg):
     cfg.tz  # an unknown TZ must stop the start, not break pages later
+    backup.apply_restore(cfg)
     db.init(cfg)
     app = Flask(__name__)
     app.config.update(
@@ -69,8 +71,10 @@ def create_app(cfg):
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
     waker = app.waker = Waker(cfg)
     scheduler = app.scheduler = Scheduler(cfg, waker)
+    backups = app.backups = backup.Runner(cfg, waker)
     if cfg.background:
         scheduler.start()
+        backups.start()
     statuses = net.StatusCache()
     throttle = Throttle()
     dummy_hash = generate_password_hash(secrets.token_hex())
@@ -204,6 +208,10 @@ def create_app(cfg):
     @app.template_filter("day")
     def day(text):
         return i18n.date_text(lang(), date.fromisoformat(text).strftime("%a %d %b %Y"))
+
+    @app.template_filter("size")
+    def size(number):
+        return f"{number / 1024:.0f} kB" if number < 1024 * 1024 else f"{number / 1024 / 1024:.1f} MB"
 
     @app.template_filter("result")
     def result(text):
@@ -455,15 +463,22 @@ def create_app(cfg):
     def account():
         token = db.get_setting(conn(), "telegram_token")
         left = one("SELECT COUNT(*) n FROM recovery_codes WHERE user_id = ?", g.user["id"])["n"]
-        return render_template("account.html", telegram_ready=bool(token), codes_left=left,
+        separator = g.user["csv_separator"]
+        named = next((k for k, v in forms.SEPARATORS.items() if v == separator), "custom" if separator else "")
+        return render_template("account.html", separator=named, telegram_ready=bool(token), codes_left=left,
                                bot=db.get_setting(conn(), "telegram_bot"))
 
     @app.post("/account/preferences")
     def preferences():
         # An unknown value means automatic.
         language, look = request.form.get("lang", ""), request.form.get("theme", "")
-        run("UPDATE users SET lang = ?, theme = ? WHERE id = ?", language if language in i18n.LANGUAGES else "",
-            look if look in THEMES else "", g.user["id"])
+        try:
+            separator = forms.separator(request.form.get("csv_separator", ""), request.form.get("csv_custom", ""))
+        except forms.Invalid as exc:
+            say_error(exc)
+            return redirect(url_for("account"))
+        run("UPDATE users SET lang = ?, theme = ?, csv_separator = ? WHERE id = ?",
+            language if language in i18n.LANGUAGES else "", look if look in THEMES else "", separator, g.user["id"])
         g.user = one("SELECT * FROM users WHERE id = ?", g.user["id"])
         say("ok", "Preferences saved.")
         return remember(redirect(url_for("account")), g.user)
@@ -473,7 +488,8 @@ def create_app(cfg):
         token, action, uid = db.get_setting(conn(), "telegram_token"), request.form.get("action"), g.user["id"]
         try:
             if action == "disconnect":
-                run("UPDATE users SET telegram_chat_id = NULL, telegram_code = NULL WHERE id = ?", uid)
+                run("UPDATE users SET telegram_chat_id = NULL, telegram_code = NULL, telegram_error = '', "
+                    "telegram_ok_at = NULL WHERE id = ?", uid)
                 say("ok", "Telegram disconnected.")
             elif not token:
                 say("error", "An administrator has to set up the Telegram bot first.")
@@ -488,9 +504,18 @@ def create_app(cfg):
                     say("ok", "Telegram connected. You will receive every wake and its result.")
                 else:
                     say("error", "No message from you yet. Open the bot, press Start, then try again.")
+            elif action == "choose":
+                choice = request.form.get("notify")
+                run("UPDATE users SET notify = ? WHERE id = ?", choice if choice in NOTIFY else "", uid)
+                say("ok", "Preferences saved.")
             elif action == "test" and g.user["telegram_chat_id"]:
-                telegram.call(token, "sendMessage", chat_id=g.user["telegram_chat_id"],
-                              text=_("Test message from Local-WoL."))
+                try:
+                    telegram.call(token, "sendMessage", chat_id=g.user["telegram_chat_id"],
+                                  text=_("Test message from Local-WoL."))
+                except telegram.TelegramError as exc:
+                    telegram.record(conn(), uid, exc)
+                    raise
+                telegram.record(conn(), uid)
                 say("ok", "Test message sent.")
         except telegram.TelegramError as exc:
             say_error(exc)
@@ -504,7 +529,9 @@ def create_app(cfg):
     @app.get("/")
     def index():
         hosts = rows("SELECT * FROM hosts WHERE user_id = ? ORDER BY name COLLATE NOCASE", g.user["id"])
-        return render_template("hosts.html", hosts=hosts)
+        groups = rows("SELECT p.*, COUNT(m.host_id) size FROM host_groups p LEFT JOIN group_members m "
+                      "ON m.group_id = p.id WHERE p.user_id = ? GROUP BY p.id ORDER BY p.name", g.user["id"])
+        return render_template("hosts.html", hosts=hosts, groups=groups)
 
     @app.get("/api/state")
     def state():
@@ -548,6 +575,8 @@ def create_app(cfg):
         try:
             ip = net.resolve(item["ip"])
         except net.UnknownName as exc:
+            if item["check_method"] == "none":
+                return
             say("warn", "{problem}, as seen from Local-WoL, so the online check will show it as off. Use the full "
                 "name (for example pc.home.lan) or the IP address. See DNS in the guide.", problem=exc.text)
             return
@@ -586,14 +615,90 @@ def create_app(cfg):
     @app.post("/hosts/<int:host_id>/delete")
     def delete_host(host_id):
         item = own_host(host_id)
-        run("DELETE FROM hosts WHERE id = ?", item["id"])
-        say("ok", "{name} deleted, together with its schedules.", name=item["name"])
+        with db.transaction(conn()):
+            run("DELETE FROM hosts WHERE id = ?", item["id"])
+            drop_empty_schedules()
+        say("ok", "{name} deleted, also from groups and schedules.", name=item["name"])
         return redirect(url_for("index"))
+
+    def drop_empty_schedules():
+        run("DELETE FROM schedules WHERE user_id = ? AND id NOT IN (SELECT schedule_id FROM schedule_targets)",
+            g.user["id"])
+
+    # ---- groups -----------------------------------------------------------
+
+    def own_group(group_id):
+        return one("SELECT * FROM host_groups WHERE id = ? AND user_id = ?", group_id, g.user["id"]) or abort(404)
+
+    def own_ids(field, table):
+        """The chosen ids, all of which must belong to the user."""
+        chosen = set(request.form.getlist(field, type=int))
+        found = {r["id"] for r in rows(f"SELECT id FROM {table} WHERE user_id = ?", g.user["id"])}
+        return sorted(chosen) if chosen <= found else abort(404)
+
+    @app.route("/groups/new", methods=["GET", "POST"])
+    @app.route("/groups/<int:group_id>", methods=["GET", "POST"])
+    def edit_group(group_id=None):
+        item = dict(own_group(group_id)) if group_id else {}
+        members = {r["host_id"] for r in rows("SELECT host_id FROM group_members WHERE group_id = ?", group_id)}
+        status = 200
+        if request.method == "POST":
+            name, members = " ".join(request.form.get("name", "").split()), own_ids("hosts", "hosts")
+            try:
+                if not 1 <= len(name) <= 60:
+                    raise forms.Invalid("Name must have 1 to 60 characters")
+                if not members:
+                    raise forms.Invalid("Choose at least one host")
+                with db.transaction(conn()):
+                    if group_id:
+                        run("UPDATE host_groups SET name = ? WHERE id = ?", name, group_id)
+                        run("DELETE FROM group_members WHERE group_id = ?", group_id)
+                    else:
+                        group_id = run("INSERT INTO host_groups (user_id, name) VALUES (?, ?)",
+                                       g.user["id"], name).lastrowid
+                    conn().executemany("INSERT INTO group_members VALUES (?, ?)", [(group_id, h) for h in members])
+                say("ok", "{name} saved.", name=name)
+                return redirect(url_for("index"))
+            except forms.Invalid as exc:
+                say_error(exc)
+            except sqlite3.IntegrityError:
+                say("error", "You already have a group with this name.")
+            item, status = {**item, "name": name}, 422
+        hosts = rows("SELECT id, name FROM hosts WHERE user_id = ? ORDER BY name COLLATE NOCASE", g.user["id"])
+        if not hosts:
+            return redirect(url_for("index"))
+        return render_template("group_form.html", item=item, hosts=hosts, members=members), status
+
+    @app.post("/groups/<int:group_id>/wake")
+    def wake_group(group_id):
+        group = own_group(group_id)
+        hosts = rows("SELECT h.* FROM hosts h JOIN group_members m ON m.host_id = h.id WHERE m.group_id = ? "
+                     "ORDER BY h.name COLLATE NOCASE", group_id)
+        started = waker.start_many(conn(), hosts, "manual") if hosts else 0
+        if started:
+            say("ok", "Waking {name}, hosts: {count}.", name=group["name"], count=started)
+        elif hosts:
+            say("ok", "{name} is already being woken.", name=group["name"])
+        else:
+            say("warn", "{name} has no hosts.", name=group["name"])
+        return redirect(url_for("index"))
+
+    @app.post("/groups/<int:group_id>/delete")
+    def delete_group(group_id):
+        group = own_group(group_id)
+        with db.transaction(conn()):
+            run("DELETE FROM host_groups WHERE id = ?", group_id)
+            drop_empty_schedules()
+        say("ok", "Group {name} deleted. Its hosts are still in the list.", name=group["name"])
+        return redirect(url_for("index"))
+
+    def csv_separator():
+        return g.user["csv_separator"] or (";" if lang() == "it" else ",")
 
     @app.get("/hosts.csv")
     def export():
         data = rows("SELECT * FROM hosts WHERE user_id = ? ORDER BY name COLLATE NOCASE", g.user["id"])
-        return Response(forms.export_csv(data), mimetype="text/csv",
+        return Response(forms.export_csv(data, csv_separator()), mimetype="text/csv",
                         headers={"Content-Disposition": "attachment; filename=wol-hosts.csv"})
 
     @app.route("/hosts/import", methods=["GET", "POST"])
@@ -604,10 +709,11 @@ def create_app(cfg):
                 if not upload or not upload.filename:
                     raise forms.Invalid("Choose a CSV file")
                 current = rows("SELECT * FROM hosts WHERE user_id = ?", g.user["id"])
-                items = forms.import_csv(upload.read(), {h["mac"]: h for h in current})
+                items = forms.import_csv(upload.read(), {h["mac"]: h for h in current},
+                                         g.user["csv_separator"])
             except forms.Invalid as exc:
                 say_error(exc)
-                return render_template("import.html", fields=forms.FIELDS), 422
+                return render_template("import.html", fields=forms.FIELDS, separator=csv_separator()), 422
             added = updated = 0
             with db.transaction(conn()):
                 for values in items:
@@ -616,7 +722,7 @@ def create_app(cfg):
                     added, updated = added + (not old), updated + bool(old)
             say("ok", "Import finished: {added} added, {updated} updated.", added=added, updated=updated)
             return redirect(url_for("index"))
-        return render_template("import.html", fields=forms.FIELDS)
+        return render_template("import.html", fields=forms.FIELDS, separator=csv_separator())
 
     # ---- schedules --------------------------------------------------------
 
@@ -625,8 +731,15 @@ def create_app(cfg):
 
     @app.get("/schedules")
     def schedules():
-        items = rows("SELECT s.*, h.name host_name FROM schedules s JOIN hosts h ON h.id = s.host_id "
-                     "WHERE s.user_id = ? ORDER BY s.run_time, h.name COLLATE NOCASE", g.user["id"])
+        names = {}
+        for row in rows("SELECT t.schedule_id, h.name host, p.name grp FROM schedule_targets t "
+                        "JOIN schedules s ON s.id = t.schedule_id LEFT JOIN hosts h ON h.id = t.host_id "
+                        "LEFT JOIN host_groups p ON p.id = t.group_id WHERE s.user_id = ? "
+                        "ORDER BY p.name IS NULL, p.name, h.name COLLATE NOCASE", g.user["id"]):
+            names.setdefault(row["schedule_id"], []).append(
+                _("group {name}", name=row["grp"]) if row["grp"] is not None else row["host"])
+        items = [{**dict(s), "targets": ", ".join(names.get(s["id"], []))} for s in rows(
+            "SELECT * FROM schedules WHERE user_id = ? ORDER BY run_time, id", g.user["id"])]
         has_hosts = one("SELECT 1 FROM hosts WHERE user_id = ?", g.user["id"])
         return render_template("schedules.html", items=items, has_hosts=has_hosts,
                                now=datetime.now(cfg.tz).strftime("%H:%M"))
@@ -635,19 +748,28 @@ def create_app(cfg):
     @app.route("/schedules/<int:item_id>", methods=["GET", "POST"])
     def edit_schedule(item_id=None):
         item = dict(own_schedule(item_id)) if item_id else {"kind": "weekly", "days": "01234"}
+        targets = rows("SELECT host_id, group_id FROM schedule_targets WHERE schedule_id = ?", item_id)
+        chosen = [r["host_id"] for r in targets], [r["group_id"] for r in targets]
         status = 200
         if request.method == "POST":
             days = "".join(request.form.getlist("days"))
+            chosen = own_ids("hosts", "hosts"), own_ids("groups", "host_groups")
             try:
-                target = own_host(request.form.get("host_id", 0, type=int))
-                values = {"host_id": target["id"], "enabled": 1, **forms.schedule(request.form, days, cfg.tz)}
-                if item_id:
-                    run(f"UPDATE schedules SET {', '.join(c + ' = ?' for c in values)} WHERE id = ?",
-                        *values.values(), item_id)
-                else:
-                    run(f"INSERT INTO schedules (user_id, {', '.join(values)}) "
-                        f"VALUES (?{', ?' * len(values)})", g.user["id"], *values.values())
-                say("ok", "Schedule for {name} saved.", name=target["name"])
+                if not any(chosen):
+                    raise forms.Invalid("Choose at least one host or group")
+                values = {"enabled": 1, **forms.schedule(request.form, days, cfg.tz)}
+                with db.transaction(conn()):
+                    if item_id:
+                        run(f"UPDATE schedules SET {', '.join(c + ' = ?' for c in values)} WHERE id = ?",
+                            *values.values(), item_id)
+                        run("DELETE FROM schedule_targets WHERE schedule_id = ?", item_id)
+                    else:
+                        item_id = run(f"INSERT INTO schedules (user_id, {', '.join(values)}) "
+                                      f"VALUES (?{', ?' * len(values)})", g.user["id"], *values.values()).lastrowid
+                    conn().executemany("INSERT INTO schedule_targets VALUES (?, ?, ?)",
+                                       [(item_id, h, None) for h in chosen[0]] +
+                                       [(item_id, None, p) for p in chosen[1]])
+                say("ok", "Schedule saved.")
                 return redirect(url_for("schedules"))
             except forms.Invalid as exc:
                 say_error(exc)
@@ -655,7 +777,8 @@ def create_app(cfg):
         hosts = rows("SELECT id, name FROM hosts WHERE user_id = ? ORDER BY name COLLATE NOCASE", g.user["id"])
         if not hosts:
             return redirect(url_for("schedules"))
-        return render_template("schedule_form.html", item=item, hosts=hosts,
+        groups = rows("SELECT id, name FROM host_groups WHERE user_id = ? ORDER BY name", g.user["id"])
+        return render_template("schedule_form.html", item=item, hosts=hosts, groups=groups, chosen=chosen,
                                today=datetime.now(cfg.tz).date().isoformat()), status
 
     @app.post("/schedules/<int:item_id>/toggle")
@@ -757,12 +880,48 @@ def create_app(cfg):
                 if bot != db.get_setting(conn(), "telegram_bot"):
                     # A different bot cannot write to chats opened with the old one.
                     run("UPDATE users SET telegram_chat_id = NULL, telegram_code = NULL")
+                db.set_setting(conn(), "telegram_problem", "")
                 db.set_setting(conn(), "telegram_token", token)
                 db.set_setting(conn(), "telegram_bot", bot)
                 say("ok", "Telegram bot @{bot} saved." if bot else "Telegram bot removed.", bot=bot)
             return redirect(url_for("settings"))
-        return render_template("settings.html", bot=db.get_setting(conn(), "telegram_bot"),
+        when_, _sep, problem = db.get_setting(conn(), "telegram_problem").partition(" ")
+        return render_template("settings.html", problem=problem, problem_at=int(when_ or 0),
+                               bot=db.get_setting(conn(), "telegram_bot"),
                                ping_works=net.is_online("ping", "127.0.0.1", None),
                                networks=net.attached_networks(cfg.interfaces))
+
+    @app.route("/admin/backup", methods=["GET", "POST"])
+    def backup_page():
+        conf, status = backup.settings(conn(), cfg), 200
+        if request.method == "POST":
+            if request.form.get("action") == "now":
+                if backups.run_in_background():
+                    say("ok", "Backup started. Reload this page in a few seconds to see the result.")
+                else:
+                    say("warn", "A backup is already in progress.")
+                return redirect(url_for("backup_page"))
+            try:
+                values = backup.validate(request.form, conf, cfg)
+                # A backup holds the data of every user: whoever finds this page open must not send it elsewhere.
+                if confirm_password():
+                    backup.save(conn(), values)
+                    say("ok", "Backup settings saved.")
+                    return redirect(url_for("backup_page"))
+            except backup.BackupError as exc:
+                say_error(exc)
+            saved = {key: bool(conf[key]) for key in backup.SECRETS}
+            conf = {**{key: request.form.get(key, "") for key in backup.DEFAULTS}, **saved}
+            status = 422
+        due = None
+        if conf["enabled"] and status == 200:
+            now = datetime.now(cfg.tz)
+            day = now.date()
+            while (at := slot(day.isoformat(), conf["time"], cfg.tz)) <= now or \
+                    conf["day"] not in ("", str(day.weekday())):
+                day += timedelta(days=1)
+            due = int(at.timestamp())
+        return render_template("backup.html", conf=conf, last=backup.last(conn()), running=backups.running, due=due,
+                               default_folder=backup.default_folder(cfg), mount=cfg.backup_mount), status
 
     return app

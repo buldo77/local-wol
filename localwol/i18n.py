@@ -82,6 +82,14 @@ STORED = [
     "Missed {count} wakes, from {first} to {last}: the application was not running",
     "The name {name} is not known to the DNS server",
     "The name {name} points to {ip}, which is not a machine on your network",
+    # Not in the history, but stored in the same way: messages not delivered and backups.
+    "Telegram answered: {reason}",
+    "Telegram cannot be reached from the NAS",
+    "The folder {folder} cannot be used: {error}. Check that it is mounted in the container and that Local-WoL can "
+    "write to it",
+    "The network share refused the username or the password",
+    "The network share cannot be used: {error}",
+    "The S3 storage cannot be used: {error}",
 ]
 _PATTERNS = [(t, re.compile(re.sub(r"\\{(\w+)\\}", r"(?P<\1>.+?)", re.escape(t)), re.S)) for t in STORED]
 

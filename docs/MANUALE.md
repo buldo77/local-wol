@@ -2,7 +2,7 @@
 
 [English version](MANUAL.md)
 
-Versione 1.5.0. Questo manuale spiega come usare l'applicazione. Per installarla e configurarla sul NAS vedi il [README](../README.it.md).
+Versione 1.6.0. Questo manuale spiega come usare l'applicazione. Per installarla e configurarla sul NAS vedi il [README](../README.it.md).
 
 L'interfaccia è in italiano e in inglese (vedi [Lingua e aspetto](#lingua-e-aspetto)). In questo manuale i nomi di pagine, pulsanti e campi sono scritti in *corsivo*, come compaiono in italiano. La versione installata è indicata in fondo a ogni pagina, anche in quella di accesso. Accanto a ogni campo c'è un pulsante **?** che mostra la spiegazione direttamente nella pagina; sul computer la stessa spiegazione compare anche passando sopra il pulsante con il mouse.
 
@@ -105,6 +105,7 @@ Premi *Aggiungi host*, oppure il nome di un host esistente.
 | *Porta TCP* | Con *Porta TCP* | Una porta aperta quando l'host è acceso: 3389 Desktop remoto di Windows, 22 SSH, 445 condivisione file Windows, 8006 Proxmox. Una porta chiusa conta come spento. |
 | *Indirizzo di broadcast* | No | Dentro *Opzioni di rete*. Vuoto = il pacchetto viene inviato su tutte le reti a cui Local-WoL è collegato (sono suggerite nel campo). Per un host in una VLAN a cui Local-WoL non è collegato, inserisci il broadcast di quella VLAN, es. `192.168.20.255`: il router deve essere configurato per inoltrarlo. |
 | *Porta WoL* | Sì | Dentro *Opzioni di rete*. Porta UDP del pacchetto: 9 va bene quasi sempre, alcuni dispositivi vogliono la 7. |
+| *Attesa massima (secondi)* | No | Solo con un controllo. Quanto attendere la risposta di questo host prima di segnalare *KO*, da 10 a 900. Vuoto = il valore generale dell'applicazione (180, se l'amministratore non l'ha cambiato). La decide il proprietario dell'host e vale solo per quell'host. Aumentala per i server lenti ad avviarsi. |
 | *Note* | No | Testo libero mostrato sotto l'host. Fino a 200 caratteri. |
 
 Quale controllo scegliere:
@@ -124,7 +125,17 @@ Al salvataggio possono comparire avvisi gialli:
 
 ### Eliminare un host
 
-Apri l'host e premi *Elimina host*. Vengono eliminate anche le sue pianificazioni; le righe dello storico restano.
+Apri l'host e premi *Elimina host*. Viene tolto anche da gruppi e pianificazioni; una pianificazione rimasta senza nulla da accendere viene eliminata. Le righe dello storico restano.
+
+### Gruppi
+
+Un gruppo accende più host insieme, per esempio tutti i PC di un laboratorio. Come gli host, i gruppi sono privati.
+
+1. In *Host* premi *Aggiungi gruppo*, inserisci il *Nome*, spunta gli *Host del gruppo* e premi *Salva gruppo*.
+2. Il gruppo compare sopra l'elenco con un proprio pulsante *WoL*, che accende tutti i suoi host.
+3. Fai clic sul nome del gruppo per modificarlo o eliminarlo. *Elimina gruppo* non elimina gli host.
+
+Un host può stare in più gruppi. Ogni host ha il proprio esito nello storico; quelli già in accensione vengono saltati.
 
 ## 5. Accendere un host con il pulsante WoL
 
@@ -132,7 +143,7 @@ Premi *WoL* accanto all'host. Succede questo:
 
 1. Se l'host ha un controllo, Local-WoL verifica se è già acceso.
 2. Invia il pacchetto Wake-on-LAN (tre volte, a distanza di 0,1 secondi).
-3. Se l'host ha un controllo e non era già acceso, lo ricontrolla ogni 3 secondi fino a 180 secondi (valore predefinito).
+3. Se l'host ha un controllo e non era già acceso, lo ricontrolla ogni 3 secondi fino a 180 secondi (valore predefinito), oppure per l'*Attesa massima* di quell'host.
 4. Scrive l'esito nello storico e, se hai collegato Telegram, ti invia i messaggi.
 
 Mentre l'accensione è in corso, il pulsante resta disattivato. Un secondo comando sullo stesso host, anche da un altro dispositivo o da una pianificazione, viene ignorato finché il primo non è terminato.
@@ -146,12 +157,16 @@ Mentre l'accensione è in corso, il pulsante resta disattivato. Un secondo coman
 ## 6. Importare ed esportare gli host
 
 - *Esporta* scarica la tua lista in un file CSV (`wol-hosts.csv`), utile come copia di sicurezza o per modificarla con un foglio di calcolo.
-- *Importa* carica un file CSV. La prima riga deve contenere i nomi delle colonne: `name,mac,ip,broadcast,port,check_method,check_port,notes`. Sono obbligatorie solo `name` e `mac`. Separatori accettati: virgola, punto e virgola, tabulazione.
+- *Importa* carica un file CSV. La prima riga deve contenere i nomi delle colonne: `name,mac,ip,broadcast,port,check_method,check_port,notes,wake_timeout`. Sono obbligatorie solo `name` e `mac`.
+
+Il separatore del file esportato è quello scelto in [Account](#lingua-e-aspetto). In importazione virgola, punto e virgola, tabulazione, barra verticale e il tuo separatore vengono riconosciuti senza cambiare nulla.
 
 Regole dell'importazione:
 
 - Un host con un MAC già presente viene **aggiornato**; le colonne assenti dal file mantengono il valore attuale.
 - Se anche una sola riga è sbagliata, **non viene importato nulla** e il messaggio indica le righe da correggere.
+- `wake_timeout` è l'attesa massima in secondi; vuoto = valore generale.
+- I gruppi non sono compresi nel file.
 - `check_method` vale `none`, `ping` o `tcp`. La colonna `ip` accetta anche un nome host.
 - Massimo 1 MB e 1000 host per file.
 
@@ -161,7 +176,7 @@ La pagina *Pianificazioni* elenca le accensioni programmate. Premi *Aggiungi pia
 
 | Campo | Spiegazione |
 |---|---|
-| *Host* | L'host da accendere |
+| *Cosa accendere* | Uno o più host, gruppi o entrambi. Un gruppo accende gli host che contiene in quel momento; un host scelto due volte viene acceso una volta sola. |
 | *Ripetizione* | *Nei giorni scelti*: ogni settimana nei giorni selezionati. *Una volta*: solo alla data scelta, poi la pianificazione si disattiva. |
 | Giorni | Con *Nei giorni scelti*: tocca i giorni desiderati (evidenziati in giallo) |
 | *Data* | Con *Una volta*: il giorno dell'accensione, non nel passato |
@@ -170,7 +185,7 @@ La pagina *Pianificazioni* elenca le accensioni programmate. Premi *Aggiungi pia
 Come funzionano:
 
 - Local-WoL controlla le pianificazioni ogni 10 secondi, anche con il browser chiuso, purché il container sia acceso. L'accensione parte entro 10 secondi dall'orario.
-- L'accensione funziona come il pulsante *WoL*: esito nello storico con origine *Pianificazione* e messaggi Telegram con "(pianificata)".
+- L'accensione funziona come il pulsante *WoL*: esito nello storico con origine *Pianificazione* e messaggi Telegram con "(pianificata)". Con più host arriva un solo messaggio di avvio, poi un esito per ogni host.
 - Se attivi o salvi una pianificazione settimanale dopo l'orario di oggi, partirà dal prossimo giorno scelto.
 - *Disattiva* sospende una pianificazione senza eliminarla; *Attiva* la riattiva. Una pianificazione *Una volta* già eseguita si riattiva scegliendo una nuova data.
 - **Ora legale**: un orario che a marzo non esiste (es. 02:30) viene eseguito un'ora dopo; quello che a ottobre si ripete viene eseguito una volta sola.
@@ -178,7 +193,7 @@ Come funzionano:
 **Accensioni saltate.** Se Local-WoL è fermo all'orario previsto (NAS spento, aggiornamento, container fermo):
 
 - Se riparte entro 5 minuti, l'accensione viene eseguita comunque.
-- Altrimenti viene registrata nello storico come *KO* con il dettaglio *Saltata l'accensione...* e notificata su Telegram. Se nello stesso periodo sono state saltate più accensioni della stessa pianificazione, compare una sola riga con il numero e il periodo (es. *Saltate 4 accensioni, da Ven 01 mar 07:30 a Lun 04 mar 07:30*). Vengono considerati al massimo gli ultimi 31 giorni.
+- Altrimenti viene registrata nello storico come *KO* con il dettaglio *Saltata l'accensione...* e notificata su Telegram. Se nello stesso periodo sono state saltate più accensioni della stessa pianificazione, compare una sola riga, anche per una pianificazione con più host, con il numero e il periodo (es. *Saltate 4 accensioni, da Ven 01 mar 07:30 a Lun 04 mar 07:30*). Vengono considerati al massimo gli ultimi 31 giorni.
 
 ## 8. Storico
 
@@ -194,6 +209,7 @@ In *Account > Lingua e aspetto* scegli e poi premi *Salva preferenze*:
 |---|---|---|
 | *Lingua* | *Automatico*, *English*, *Italiano* | Lingua delle pagine e dei tuoi messaggi Telegram. *Automatico* segue la lingua del browser; se non è né italiano né inglese, usa l'inglese. |
 | *Tema* | *Automatico*, *Chiaro*, *Scuro* | Colori delle pagine. *Automatico* segue l'impostazione del telefono o del computer. |
+| *Separatore CSV* | *Automatico*, *Virgola*, *Punto e virgola*, *Tabulazione*, *Barra verticale*, *Altro carattere* | Separatore del file esportato. *Automatico* usa il punto e virgola in italiano e la virgola in inglese, come si aspetta Excel. Con *Altro carattere* inserisci un solo *Carattere*, per esempio `#`: non si possono usare lettere, cifre, spazi, virgolette, apostrofi e `_`. |
 
 Le preferenze sono personali e valgono su tutti i tuoi dispositivi. Il browser le ricorda anche per la pagina di accesso. In fondo alla pagina *Accedi* puoi cambiare lingua prima di entrare: la scelta diventa la tua preferenza.
 
@@ -211,17 +227,28 @@ Se hai perso il telefono e i codici di recupero, chiedi all'amministratore di us
 
 ### Notifiche Telegram
 
-Per riceverle, l'amministratore deve aver configurato il bot (vedi [Impostazioni](#impostazioni)).
+Per riceverle, l'amministratore deve aver configurato il bot (vedi [Impostazioni](#impostazioni)). I passi principali di tutta la configurazione sono nel [README, sezione Telegram](../README.it.md#5-telegram).
 
 1. *Account > Collega Telegram*.
 2. Premi il link *Apri @nomebot in Telegram* e poi *Avvia* (*Start*) nella chat del bot. Se non succede nulla, invia al bot il messaggio `/start` seguito dal codice indicato nella pagina.
 3. Torna in Local-WoL e premi *Completa il collegamento*. Il bot ti scrive *Local-WoL è collegato a questa chat*.
 
-Messaggi che riceverai:
+In *Messaggi da ricevere* scegli e poi premi *Salva scelta*:
+
+| Scelta | Cosa arriva |
+|---|---|
+| *Tutti* | Avvio ed esito di ogni accensione |
+| *Solo errori* | Solo le accensioni non riuscite e quelle pianificate che sono saltate |
+| *Solo pianificazioni* | Avvio ed esito delle accensioni pianificate, non di quelle avviate con il pulsante |
+
+*Account* mostra anche l'ultimo messaggio consegnato oppure, in rosso, l'ultimo non consegnato con il motivo. Vedi solo gli errori dei tuoi messaggi, e nessun altro li vede: gli amministratori vedono solo i problemi generali del bot.
+
+Messaggi che puoi ricevere:
 
 | Messaggio | Quando |
 |---|---|
 | ⏳ *Nome: pacchetto di accensione inviato* | Pacchetto inviato a un host spento con controllo |
+| ⏳ *Accensione di N host: ...* | Più host accesi insieme, da un gruppo o da una pianificazione |
 | ✅ *OK Nome: Acceso dopo N secondi* | L'host ha risposto |
 | ✅ *OK Nome: Già acceso* | L'host era già acceso |
 | ❌ *KO Nome: Nessuna risposta entro N secondi* | Nessuna risposta |
@@ -232,7 +259,7 @@ Messaggi che riceverai:
 
 ## 10. Amministrazione
 
-Le pagine *Utenti* e *Impostazioni* compaiono solo agli amministratori.
+Le pagine *Utenti*, *Impostazioni* e *Backup* compaiono solo agli amministratori.
 
 ### Utenti
 
@@ -253,9 +280,34 @@ Se tutti gli amministratori restano chiusi fuori, il ripristino si fa dal NAS: v
 
 ### Impostazioni
 
-- **Bot Telegram**: crea un bot scrivendo a @BotFather in Telegram (`/newbot`) e incolla il token in *Token del bot*. Il token viene verificato con Telegram e non viene più mostrato. Cambiando bot, tutti gli utenti devono ricollegare la propria chat. *Rimuovi bot* disattiva le notifiche per tutti.
+- **Bot Telegram**: crea un bot scrivendo a @BotFather in Telegram (`/newbot`) e incolla il token in *Token del bot*. Il token viene verificato con Telegram e non viene più mostrato. Cambiando bot, tutti gli utenti devono ricollegare la propria chat. *Rimuovi bot* disattiva le notifiche per tutti. Un avviso rosso segnala i problemi generali del bot, come un token non valido o Telegram non raggiungibile; non mostra mai host o dati degli altri utenti.
 - **Reti in cui Local-WoL può accendere direttamente**: le reti a cui Local-WoL è collegato, con il relativo broadcast. Gli host di queste reti si accendono senza configurazioni aggiuntive. Se compare solo un indirizzo `172.x.x.x`, il container non è collegato alla LAN.
 - Un avviso rosso segnala se il ping non funziona nel container.
+
+### Backup
+
+Un backup è un solo file con i dati di tutti gli utenti, le impostazioni e i certificati. All'inizio viene eseguito ogni giorno alle 03:00 nella cartella del NAS, conservando 7 copie.
+
+La pagina mostra l'esito dell'*Ultimo backup* per ogni destinazione e la data del prossimo. *Esegui backup ora* ne crea uno subito, con le impostazioni salvate: usalo per verificare una nuova destinazione.
+
+| Campo | Spiegazione |
+|---|---|
+| *Backup automatico* | Attiva o disattiva il backup programmato. *Esegui backup ora* funziona sempre. |
+| *Ripetizione*, *Ora* | Ogni giorno o un giorno alla settimana. Se a quell'ora Local-WoL è fermo, il backup viene eseguito appena riparte. |
+| *Copie da conservare* | Da 1 a 365, in ogni destinazione. I backup più vecchi vengono eliminati; gli altri file non vengono mai toccati. |
+| *Password di cifratura* | Facoltativa, almeno 12 caratteri. Senza, chi ha il file può leggere i dati. **Se la perdi, il backup non si può aprire.** Consigliata per condivisioni e S3. |
+| *Cartella del NAS* | `/data/backups`, oppure `/backup` se è collegata un'altra cartella (README, sezione Backup) |
+| *Condivisione di rete* | *Server*, *Cartella condivisa*, *Sottocartella* facoltativa, *Nome utente* e *Password* di un utente che può scriverci |
+| *Storage S3* | *Indirizzo* senza il bucket, *Regione*, *Bucket* esistente, *Sottocartella* facoltativa, *Chiave di accesso* e *Chiave segreta*. La chiave deve poter scrivere, elencare ed eliminare. |
+| *La tua password* | Quella con cui accedi, chiesta a ogni salvataggio |
+
+Puoi usare più destinazioni insieme: se una non funziona, le altre ricevono comunque il backup. Le password salvate non vengono mai mostrate: lascia vuoto il campo per mantenerle. Se un backup non riesce, gli amministratori collegati a Telegram ricevono un messaggio.
+
+**Ripristinare un backup.** Si fa dal NAS in SSH e sostituisce i dati di tutti gli utenti:
+
+1. Copia il file nella cartella `backups`, dentro la cartella `local-wol`. Se si trova sulla condivisione di rete o su S3, prima scaricalo.
+2. Esegui `docker exec -it local-wol python -m localwol.cli restore NOME_FILE`. Se il file è cifrato, inserisci la sua password. Se il file è danneggiato o la password è sbagliata, non cambia nulla. Se compare *Permission denied*, riavvia il container, che sistema i permessi, e ripeti.
+3. Riavvia il container. I dati precedenti restano nella cartella `before-restore-<data>`: eliminala quando sei sicuro che non serva più.
 
 ## 11. Risoluzione dei problemi
 
@@ -268,9 +320,13 @@ Se tutti gli amministratori restano chiusi fuori, il ripristino si fa dal NAS: v
 | *Troppi tentativi non riusciti* | Troppi tentativi sbagliati | Attendi 15 minuti |
 | L'host non si accende (esito *KO*) | Computer non predisposto | Verifica WoL nel BIOS e nella scheda di rete, collegamento via cavo, Avvio rapido disattivato su Windows |
 | L'host non si accende ed è in un'altra VLAN | Il broadcast non attraversa il router | Inserisci l'*Indirizzo di broadcast* della VLAN e abilita l'inoltro sul router, oppure collega Local-WoL a quella VLAN |
-| L'host si accende ma l'esito è *KO* | Il controllo non riesce a raggiungerlo | Con *Ping* su Windows: passa a *Porta TCP* 3389. Verifica che il firewall tra le reti permetta il controllo. Aumenta il tempo massimo se l'avvio è lento. |
+| L'host si accende ma l'esito è *KO* | Il controllo non riesce a raggiungerlo | Con *Ping* su Windows: passa a *Porta TCP* 3389. Verifica che il firewall tra le reti permetta il controllo. Se l'avvio è lento aumenta l'*Attesa massima* dell'host. |
 | Stato *Spento* su un host acceso | Come sopra, o porta chiusa | Scegli una porta realmente aperta o il ping |
 | *Il nome ... non è noto al server DNS* | Nome non registrato nel DNS, nome breve, nome `.local` o NetBIOS | Usa il nome completo registrato nel DNS del router o l'IP. Per i nomi brevi l'amministratore può impostare `dns_search` nel compose. |
 | *Saltata l'accensione...* nello storico | Local-WoL era fermo all'orario programmato | Verifica che il NAS e il container restino accesi a quell'ora |
-| Nessun messaggio Telegram | Chat non collegata, bot rimosso o NAS senza accesso a Internet | *Account > Invia messaggio di prova*; se fallisce, il messaggio indica il motivo |
+| Nessun messaggio Telegram | Chat non collegata, bot rimosso o NAS senza accesso a Internet | *Account > Invia messaggio di prova*; se fallisce, il messaggio indica il motivo. Controlla anche la scelta in *Messaggi da ricevere*. |
+| Excel mostra il CSV in una sola colonna | Separatore diverso da quello atteso da Excel | Cambia *Separatore CSV* in *Account* ed esporta di nuovo |
+| Backup: *La cartella ... non è utilizzabile* | Cartella non collegata o senza permessi | Controlla la riga `/backup` del file compose e ricrea l'applicazione |
+| Backup: *La condivisione di rete non è utilizzabile* o *ha rifiutato il nome utente o la password* | Dati sbagliati o server spento | Controlla server, nome della condivisione, nome utente e password, e che SMB 2 o 3 sia attivo |
+| Backup: *Lo storage S3 non è utilizzabile* | Indirizzo, regione, bucket o chiave sbagliati | Verificali presso il fornitore, insieme ai permessi della chiave |
 | *Questa pagina è scaduta* | Pagina aperta da molto tempo | Ricarica la pagina e ripeti l'operazione |

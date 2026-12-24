@@ -1,0 +1,18 @@
+{% extends 'base.html' %}{% from 'macros.html' import token, field, group, tip_button, tip_text with context %}
+{% block title %}{{ _('Edit group') if item.id else _('Add group') }}{% endblock %}{% block width %}narrow{% endblock %}
+{% set nav = 'index' %}
+{% block main %}
+<h1>{{ _('Edit group') if item.id else _('Add group') }}</h1>
+<form method="post" class="stack">{{ token() }}
+  {% call field('name', _('Name'), _('How the group appears above the list of hosts and in the schedules. Up to 60 characters.')) %}
+  <input id="f-name" aria-describedby="help-name" name="name" value="{{ item.name or '' }}" maxlength="60" required>
+  {% endcall %}
+  {% call group('hosts', _('Hosts of the group'), _('The hosts woken together by the WoL button of the group and by its schedules. A host can be in several groups.')) %}
+    <div class="checks">{% for h in hosts %}<label class="choice"><input type="checkbox" name="hosts" value="{{ h.id }}" {% if h.id in members %}checked{% endif %}> {{ h.name }}</label>{% endfor %}</div>
+  {% endcall %}
+  <div class="actions"><button class="primary">{{ _('Save group') }}</button><a class="button" href="{{ url_for('index') }}">{{ _('Cancel') }}</a></div>
+</form>
+{% if item.id %}
+<form method="post" action="{{ url_for('delete_group', group_id=item.id) }}" class="apart" data-confirm="{{ _('Delete this group? Its hosts stay in the list.') }}">{{ token() }}<button class="danger">{{ _('Delete group') }}</button></form>
+{% endif %}
+{% endblock %}

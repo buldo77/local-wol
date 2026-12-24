@@ -22,7 +22,7 @@
 </header>
 {% if ready %}
 <nav aria-label="{{ _('Main menu') }}">
-  {% for endpoint, label in [('index', 'Hosts'), ('schedules', 'Schedules'), ('history', 'History'), ('account', 'Account')] + ([('users', 'Users'), ('settings', 'Settings')] if user.is_admin else []) %}
+  {% for endpoint, label in [('index', 'Hosts'), ('schedules', 'Schedules'), ('history', 'History'), ('account', 'Account')] + ([('users', 'Users'), ('settings', 'Settings'), ('backup_page', 'Backup')] if user.is_admin else []) %}
   <a href="{{ url_for(endpoint) }}" {% if nav == endpoint %}aria-current="page"{% endif %}>{{ _(label) }}</a>
   {% endfor %}
 </nav>

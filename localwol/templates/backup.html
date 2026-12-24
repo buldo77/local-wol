@@ -1,0 +1,86 @@
+{% extends 'base.html' %}{% from 'macros.html' import token, field, group, tip_button, tip_text with context %}
+{% block title %}{{ _('Backup') }}{% endblock %}{% block width %}narrow{% endblock %}
+{% set nav = 'backup_page' %}
+{% set places = {'local': _('Folder of the NAS'), 'smb': _('Network share'), 's3': _('S3 storage'), '': _('Backup')} %}
+{% block main %}
+<h1>{{ _('Backup') }}</h1>
+<p>{{ _('A backup holds the data of all users, the Telegram token, the keys of two-factor authentication and the certificates. Keep it in a safe place.') }}</p>
+<section><h2>{{ _('Last backup') }}</h2>
+{% if running %}<p class="notice warn">{{ _('A backup is in progress.') }}</p>{% endif %}
+{% if last %}
+<ul class="list log">{% for place, error in last.results %}<li><span class="outcome {{ 'ko' if error else 'ok' }}">{{ 'KO' if error else 'OK' }}</span><div class="who"><strong>{{ places[place] }}</strong><span>{{ error|result if error else last.name ~ ', ' ~ last.size|size }}</span></div><div class="address"><span>{{ last.at|when }}</span></div></li>{% endfor %}</ul>
+{% else %}<p>{{ _('No backup yet.') }}</p>{% endif %}
+{% if due %}<p>{{ _('Next automatic backup: {when}', when=due|when) }}</p>{% endif %}
+<form method="post">{{ token() }}<button name="action" value="now">{{ _('Back up now') }}</button></form>
+</section>
+<section><h2>{{ _('Settings') }}</h2>
+<form method="post" class="stack">{{ token() }}
+  <label class="choice"><input type="checkbox" name="enabled" value="1" {% if conf.enabled %}checked{% endif %}> {{ _('Automatic backup') }}</label>
+  <div class="stack" data-when="enabled=1">
+    {% call field('day', _('Repeat'), _('Every day, or once a week on the chosen day. If Local-WoL is stopped at that time, the backup is made as soon as it starts again.')) %}
+    <select id="f-day" aria-describedby="help-day" name="day"><option value="">{{ _('Every day') }}</option>{% for label in ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'] %}<option value="{{ loop.index0 }}" {% if conf.day == loop.index0|string %}selected{% endif %}>{{ _(label) }}</option>{% endfor %}</select>
+    {% endcall %}
+    {% call field('time', _('Time'), _('Time of the backup, in the {zone} time zone.', zone=cfg.tz_name)) %}
+    <input id="f-time" aria-describedby="help-time" type="time" name="time" value="{{ conf.time }}">
+    {% endcall %}
+  </div>
+    {% call field('keep', _('Copies to keep'), _('How many backups stay in each place, from 1 to 365. Older ones are deleted after a new one has been written. Other files are never touched.')) %}
+    <input id="f-keep" aria-describedby="help-keep" name="keep" value="{{ conf.keep }}" inputmode="numeric" maxlength="3" required>
+    {% endcall %}
+    {% call field('password', _('Encryption password'), _('Optional, at least 12 characters. With a password the file can be opened only by restoring it in Local-WoL with the same password: if you lose it, the backup is lost. Recommended for a network share or an S3 storage.')) %}
+    <input id="f-password" aria-describedby="help-password" name="password" type="password" autocomplete="new-password" {% if conf.password %}placeholder="{{ _('Saved: leave empty to keep it') }}"{% endif %}>
+    {% endcall %}
+  {% if conf.password %}<label class="choice"><input type="checkbox" name="no_password" value="1"> {{ _('Remove the encryption password') }}</label>{% endif %}
+  <fieldset><legend>{{ _('Folder of the NAS') }}</legend>
+    <label class="choice"><input type="checkbox" name="local" value="1" {% if conf.local %}checked{% endif %}> {{ _('Save here') }}</label>
+    {% call field('folder', _('Folder'), _('Path inside the container. {default} is the backups folder next to the data of Local-WoL. To use another folder of the NAS, connect it to {mount} in the compose file, then write {mount} here.', default=default_folder, mount=mount), 'local=1') %}
+    <input id="f-folder" aria-describedby="help-folder" name="folder" value="{{ conf.folder }}" autocapitalize="none" spellcheck="false" autocomplete="off">
+    {% endcall %}
+  </fieldset>
+  <fieldset><legend>{{ _('Network share') }}</legend>
+    <label class="choice"><input type="checkbox" name="smb" value="1" {% if conf.smb %}checked{% endif %}> {{ _('Save here') }}</label>
+    {% call field('smb_server', _('Server'), _('Name or IP address of the computer or NAS that shares the folder (SMB, the Windows file sharing), for example 192.168.1.30.'), 'smb=1') %}
+    <input id="f-smb_server" aria-describedby="help-smb_server" name="smb_server" value="{{ conf.smb_server }}" autocapitalize="none" spellcheck="false" autocomplete="off">
+    {% endcall %}
+    {% call field('smb_share', _('Shared folder'), _('Name of the share only, for example Backup.'), 'smb=1') %}
+    <input id="f-smb_share" aria-describedby="help-smb_share" name="smb_share" value="{{ conf.smb_share }}" autocapitalize="none" spellcheck="false" autocomplete="off">
+    {% endcall %}
+    {% call field('smb_folder', _('Subfolder'), _('Optional, for example nas/local-wol. It is created if it does not exist.'), 'smb=1') %}
+    <input id="f-smb_folder" aria-describedby="help-smb_folder" name="smb_folder" value="{{ conf.smb_folder }}" autocapitalize="none" spellcheck="false" autocomplete="off">
+    {% endcall %}
+    {% call field('smb_username', _('Username'), _('A user who can write to the share. For a Windows domain write user@domain.'), 'smb=1') %}
+    <input id="f-smb_username" aria-describedby="help-smb_username" name="smb_username" value="{{ conf.smb_username }}" autocapitalize="none" spellcheck="false" autocomplete="off">
+    {% endcall %}
+    {% call field('smb_password', _('Password'), _('Password of that user. It is never shown again.'), 'smb=1') %}
+    <input id="f-smb_password" aria-describedby="help-smb_password" name="smb_password" type="password" autocomplete="new-password" {% if conf.smb_password %}placeholder="{{ _('Saved: leave empty to keep it') }}"{% endif %}>
+    {% endcall %}
+  </fieldset>
+  <fieldset><legend>{{ _('S3 storage') }}</legend>
+    <label class="choice"><input type="checkbox" name="s3" value="1" {% if conf.s3 %}checked{% endif %}> {{ _('Save here') }}</label>
+    {% call field('s3_endpoint', _('Address'), _('Address of the service without the bucket, for example https://s3.eu-south-1.amazonaws.com. Any S3 compatible storage works: Amazon, Backblaze, Wasabi, Cloudflare R2, MinIO.'), 's3=1') %}
+    <input id="f-s3_endpoint" aria-describedby="help-s3_endpoint" name="s3_endpoint" value="{{ conf.s3_endpoint }}" autocapitalize="none" spellcheck="false" autocomplete="off" placeholder="https://">
+    {% endcall %}
+    {% call field('s3_region', _('Region'), _('The one indicated by the service, for example eu-south-1. For Cloudflare R2 write auto; for MinIO leave us-east-1.'), 's3=1') %}
+    <input id="f-s3_region" aria-describedby="help-s3_region" name="s3_region" value="{{ conf.s3_region }}" autocapitalize="none" spellcheck="false" autocomplete="off">
+    {% endcall %}
+    {% call field('s3_bucket', _('Bucket'), _('Name of the bucket, which must already exist.'), 's3=1') %}
+    <input id="f-s3_bucket" aria-describedby="help-s3_bucket" name="s3_bucket" value="{{ conf.s3_bucket }}" autocapitalize="none" spellcheck="false" autocomplete="off">
+    {% endcall %}
+    {% call field('s3_folder', _('Subfolder'), _('Optional, for example nas/local-wol. It is created if it does not exist.'), 's3=1') %}
+    <input id="f-s3_folder" aria-describedby="help-s3_folder" name="s3_folder" value="{{ conf.s3_folder }}" autocapitalize="none" spellcheck="false" autocomplete="off">
+    {% endcall %}
+    {% call field('s3_access_key', _('Access key'), _('The key must be allowed to write, list and delete the objects of this bucket.'), 's3=1') %}
+    <input id="f-s3_access_key" aria-describedby="help-s3_access_key" name="s3_access_key" value="{{ conf.s3_access_key }}" autocapitalize="none" spellcheck="false" autocomplete="off">
+    {% endcall %}
+    {% call field('s3_secret_key', _('Secret key'), _('Secret of the access key. It is never shown again.'), 's3=1') %}
+    <input id="f-s3_secret_key" aria-describedby="help-s3_secret_key" name="s3_secret_key" type="password" autocomplete="new-password" {% if conf.s3_secret_key %}placeholder="{{ _('Saved: leave empty to keep it') }}"{% endif %}>
+    {% endcall %}
+  </fieldset>
+    {% call field('current', _('Your password'), _('The password you use to sign in to Local-WoL. It is asked because backups hold the data of all users.')) %}
+    <input id="f-current" aria-describedby="help-current" name="current" type="password" autocomplete="current-password" required>
+    {% endcall %}
+  <div class="actions"><button class="primary">{{ _('Save settings') }}</button></div>
+</form>
+</section>
+<p class="aside">{{ _('To restore a backup see the user manual, Backup section.') }}</p>
+{% endblock %}

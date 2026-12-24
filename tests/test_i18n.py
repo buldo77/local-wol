@@ -14,7 +14,7 @@ from localwol.config import Config
 from localwol.i18n import Msg, Stamp, stored, tr
 
 SOURCE = Path(i18n.__file__).parent
-CALLS = {"_": 0, "rich": 0, "Msg": 0, "Invalid": 0, "UnknownName": 0, "TelegramError": 0, "tell": 0, "say": 1, "abort": 1}
+CALLS = {"_": 0, "rich": 0, "Msg": 0, "Invalid": 0, "UnknownName": 0, "TelegramError": 0, "BackupError": 0, "tell": 0, "say": 1, "abort": 1}
 ERRORS = ("This page is for administrators only.",
           "This page or item does not exist, or it was deleted.",
           "This address only accepts the buttons of the application.",
@@ -81,7 +81,7 @@ def test_language_and_theme_are_personal(app):  # noqa: F811
 def test_every_page_in_both_languages(app):  # noqa: F811
     b = Browser(app, "local-admin")
     b.post("/hosts/new", **HOST)
-    b.post("/schedules/new", host_id=1, kind="weekly", days="02", run_time="07:30")
+    b.post("/schedules/new", hosts=1, kind="weekly", days="02", run_time="07:30")
     for lang in i18n.LANGUAGES:
         choose(b, lang=lang)
         for url in ("/", "/hosts/new", "/hosts/1", "/hosts/import", "/schedules", "/schedules/new", "/schedules/1",

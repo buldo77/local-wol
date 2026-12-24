@@ -82,7 +82,7 @@ Per ogni host si sceglie *Controllo acceso/spento*. L'indirizzo può essere un I
 | Indica | La rete dell'host è attiva | Il servizio è pronto, es. 3389 = Desktop remoto, 22 = SSH |
 
 **Quando avviene il controllo**
-- **Dopo il WoL:** prima dell'invio controlla se l'host è già acceso. Poi invia il pacchetto e ricontrolla ogni 3 secondi, fino a `WAKE_TIMEOUT_SECONDS` (180). L'esito va nello storico e su Telegram.
+- **Dopo il WoL:** prima dell'invio controlla se l'host è già acceso. Poi invia il pacchetto e ricontrolla ogni 3 secondi, fino a `WAKE_TIMEOUT_SECONDS` (180) o all'*Attesa massima* impostata per quell'host. L'esito va nello storico e su Telegram.
 - **Nella pagina Host:** finché la pagina è aperta e visibile, lo stato si aggiorna ogni 10 secondi, ogni 2 durante un'accensione. Le risposte vengono riusate per 8 secondi tra pagine aperte insieme.
 - **A pagina chiusa** non avviene nessun controllo, e i cambi di stato non vengono registrati né notificati.
 
@@ -90,10 +90,47 @@ Per ogni host si sceglie *Controllo acceso/spento*. L'indirizzo può essere un I
 
 ## 5. Telegram
 
-1. L'amministratore crea un bot con @BotFather e incolla il token in *Impostazioni*. Usa un bot dedicato, non condiviso con altri programmi.
-2. Ogni utente collega la propria chat da *Account > Collega Telegram*.
+Passi principali per ricevere le notifiche:
 
-Arriva un messaggio all'invio e uno con l'esito. Se l'host è già acceso o non ha un controllo configurato, il messaggio è uno solo. Il container deve poter raggiungere `api.telegram.org`.
+1. In Telegram crea un bot con @BotFather (`/newbot`) e copia il token. Usa un bot dedicato, non condiviso con altri programmi.
+2. In Local-WoL, come amministratore, salva il token in *Impostazioni > Bot Telegram*.
+3. Ogni utente collega la propria chat da *Account > Collega Telegram*.
+4. Verifica con *Invia messaggio di prova*.
+
+Arriva un messaggio all'invio e uno con l'esito. Se l'host è già acceso o non ha un controllo configurato, il messaggio è uno solo. Gli host accesi insieme, da un gruppo o da una pianificazione, condividono il primo messaggio. In *Account* ogni utente sceglie se ricevere tutti i messaggi, solo gli errori o solo le pianificazioni.
+
+Ogni utente vede in *Account* solo gli errori dei propri messaggi. Gli amministratori vedono in *Impostazioni* i problemi generali del bot, come un token non valido o Telegram non raggiungibile, senza host o dati degli altri utenti. Il container deve poter raggiungere `api.telegram.org`.
+
+## 6. Backup
+
+La pagina *Backup* compare solo agli amministratori. Un'installazione nuova, o aggiornata da una versione precedente, esegue un backup ogni giorno alle 03:00 in `local-wol/backups` e conserva gli ultimi 7. Dalla pagina si cambiano ora, numero di copie e destinazioni:
+
+| Destinazione | Cosa serve |
+|---|---|
+| Cartella del NAS | `/data/backups` (predefinita) o un'altra cartella collegata a `/backup` |
+| Condivisione di rete (SMB) | Server, condivisione, nome utente e password. Non serve montare nulla sul NAS |
+| Storage S3 compatibile | Indirizzo, regione, un bucket esistente, una chiave che possa scrivere, elencare ed eliminare |
+
+La cartella predefinita è sullo stesso disco dei dati: aiuta dopo un errore, non dopo un guasto del NAS. Per quello aggiungi una condivisione o uno storage S3.
+
+**Un'altra cartella del NAS.** Creala, per esempio `local-wol` nella condivisa `Backup`, togli il `#` da questa riga del file compose, ricrea l'applicazione e scrivi `/backup` nella pagina *Backup*:
+
+```yaml
+      - /share/Backup/local-wol:/backup
+```
+
+All'avvio, se Local-WoL non può scriverci, il container diventa proprietario di quella cartella, ma non dei file già presenti.
+
+**Cosa contiene.** Dati di tutti gli utenti, chiave HTTPS, token Telegram, chiavi della 2FA e password delle destinazioni. Senza *Password di cifratura* chiunque abbia il file può leggerli: impostane una per condivisioni e S3. Se perdi quella password, il backup è perso. Le password delle destinazioni sono salvate in chiaro nel database, perché servono a Local-WoL per collegarsi.
+
+**Ripristino.** Con il file in `local-wol/backups`, in SSH:
+
+```sh
+docker exec -it local-wol python -m localwol.cli restore local-wol-20261224-030000.zip
+docker restart local-wol
+```
+
+Il file viene prima controllato e, se è cifrato (`.zip.enc`), viene chiesta la password. I dati vengono sostituiti al riavvio; quelli precedenti restano in `local-wol/before-restore-<data>`. Su un NAS nuovo installa l'applicazione, avviala una volta, copia il file in quella cartella e procedi allo stesso modo.
 
 ## Come si comporta
 
@@ -101,7 +138,9 @@ Arriva un messaggio all'invio e uno con l'esito. Se l'host è già acceso o non 
 - **Riservatezza**: ciascuno vede solo i propri host, pianificazioni e storico. L'app non li mostra nemmeno all'amministratore; chi amministra il NAS può però leggere il file del database.
 - **Pianificazioni**: se il container è fermo all'ora prevista, l'accensione viene recuperata solo entro 5 minuti; altrimenti viene registrata come saltata nello storico e notificata su Telegram, anche se il fermo è durato più giorni (fino a 31). Un orario che non esiste per il passaggio all'ora legale (es. 02:30) viene eseguito un'ora dopo.
 - **Lingua e tema**: ogni utente li sceglie in *Account*. In automatico seguono il browser e il dispositivo. Il log del container e i comandi di ripristino restano in inglese.
-- **CSV**: gli host con un MAC già presente vengono aggiornati, e le colonne assenti dal file mantengono il valore attuale; se una riga è sbagliata non viene importato nulla.
+- **Gruppi**: ogni utente può riunire i propri host in gruppi e accenderli insieme. Una pianificazione può accendere più host e gruppi.
+- **Attesa massima**: ogni utente la imposta per i propri host; se è vuota vale `WAKE_TIMEOUT_SECONDS`.
+- **CSV**: ogni utente sceglie in *Account* il separatore del file esportato. Gli host con un MAC già presente vengono aggiornati, e le colonne assenti dal file mantengono il valore attuale; se una riga è sbagliata non viene importato nulla.
 
 ## Variabili
 
@@ -116,7 +155,7 @@ Arriva un messaggio all'invio e uno con l'esito. Se l'host è già acceso o non 
 | `REQUIRE_2FA` | `true` | Se `false`, il codice TOTP è facoltativo |
 | `COOKIE_SECURE` | `true` | Accesso solo in HTTPS |
 | `TRUST_PROXY` | `false` | `true` solo dietro un reverse proxy, per leggere l'IP del client |
-| `WAKE_TIMEOUT_SECONDS` | `180` | Attesa massima della risposta |
+| `WAKE_TIMEOUT_SECONDS` | `180` | Attesa massima della risposta, per gli host che non ne hanno una propria |
 | `SESSION_HOURS` | `12` | Dopo quanto tempo bisogna accedere di nuovo |
 | `LOG_RETENTION_DAYS` | `365` | Conservazione dello storico |
 | `WOL_INTERFACES` | tutte | Limita l'invio automatico, es. `qvs0,qvs1` |
@@ -125,8 +164,9 @@ Arriva un messaggio all'invio e uno con l'esito. Se l'host è già acceso o non 
 ## Manutenzione
 
 - **Aggiornamento**: pubblica la nuova immagine, scaricala dal NAS e ricrea l'applicazione. I dati restano nella cartella. Dopo l'aggiornamento controlla la versione in fondo alla pagina.
+- **Aggiornamento alla 1.6.0**: il database viene convertito al primo avvio e una copia di quello precedente resta in `localwol.db.before-1.6.0`. Per tornare alla 1.5.1 ferma l'applicazione, elimina `localwol.db-wal` e `localwol.db-shm` se presenti, rinomina quella copia in `localwol.db` e usa l'immagine precedente. Le modifiche fatte dopo l'aggiornamento vanno perse.
 - **Passaggio da WoL Panel 1.0.0**: elimina la vecchia applicazione da Container Station, rinomina la cartella dati `wol-panel` in `local-wol` e crea quella nuova. Utenti, host e storico restano. Gli utenti dovranno solo accedere di nuovo.
-- **Backup**: ferma il container e copia la cartella `local-wol`. Contiene la chiave HTTPS, il token Telegram e i segreti TOTP in chiaro: trattala come riservata.
+- **Backup**: automatico, vedi la sezione 6. La cartella `local-wol` contiene la chiave HTTPS, il token Telegram e i segreti TOTP in chiaro: trattala come riservata.
 - **Password temporanea non visibile, o amministratore bloccato fuori** (password o telefono persi): collegati al NAS in SSH ed esegui
 
   ```sh

@@ -18,46 +18,93 @@ def slot(date_text, time_text, tz):
     return datetime.fromisoformat(f"{date_text}T{time_text}").replace(tzinfo=tz).astimezone(timezone.utc)
 
 
+def wanted(choice, kind, source):
+    """Whether the user asked for this message. Messages without a kind, such as a failed backup, always pass."""
+    if choice == "errors":
+        return kind in ("", "ko")
+    if choice == "schedules":
+        return not kind or source == "schedule"
+    return True
+
+
+def _origin(source):
+    return Msg(" (scheduled)") if source == "schedule" else ""
+
+
+def _names(hosts):
+    return ", ".join(h["name"] for h in hosts[:10]) + (", …" if len(hosts) > 10 else "")
+
+
 class Waker:
     def __init__(self, cfg):
         self.cfg = cfg
         self.poll = 3
-        self.pool = ThreadPoolExecutor(16, thread_name_prefix="wake")
+        # A thread waits for each host until it answers: with too few, the packets of the other hosts would
+        # leave late. With a ping each, this stays within the pids_limit of the compose files.
+        self.pool = ThreadPoolExecutor(48, thread_name_prefix="wake")
 
-    def start(self, conn, host, source):
-        """Record the wake and run it in background. False if one is already in progress."""
+    def _record(self, conn, host, source):
+        """The id of a new wake in the history, or None if one is already in progress."""
         try:
-            log_id = conn.execute(
+            return conn.execute(
                 "INSERT INTO wake_log (user_id, host_id, host_name, mac, source, outcome, created_at) "
                 "VALUES (?, ?, ?, ?, ?, 'pending', ?)",
                 (host["user_id"], host["id"], host["name"], host["mac"], source, int(time.time())),
             ).lastrowid
         except sqlite3.IntegrityError:
+            return None
+
+    def start(self, conn, host, source):
+        """Record the wake and run it in background. False if one is already in progress."""
+        log_id = self._record(conn, host, source)
+        if log_id is None:
             return False
         self.pool.submit(self._run, log_id, dict(host), source)
         return True
 
-    def notify(self, user_id, message):
-        """Send a Telegram message to the user, if connected, in their language. Never raises."""
+    def start_many(self, conn, hosts, source):
+        """Wake several hosts with a single message for the start. Returns how many were started."""
+        if len(hosts) == 1:
+            return 1 if self.start(conn, hosts[0], source) else 0
+        started = [(log_id, dict(h)) for h in hosts if (log_id := self._record(conn, h, source)) is not None]
+        if started:
+            self.pool.submit(self.notify, started[0][1]["user_id"], Msg(
+                "⏳ Waking {count} hosts{origin}: {names}", count=len(started), origin=_origin(source),
+                names=_names([h for _, h in started])), "start", source)
+        for log_id, host in started:
+            self.pool.submit(self._run, log_id, host, source, True)
+        return len(started)
+
+    def notify(self, user_id, message, kind="", source=""):
+        """Send a Telegram message to the user, if connected and wanted, in their language. Never raises."""
         try:
             with db.session(self.cfg.db_path) as conn:
-                row = conn.execute("SELECT telegram_chat_id, lang, browser_lang FROM users WHERE id = ?",
+                row = conn.execute("SELECT telegram_chat_id, lang, browser_lang, notify FROM users WHERE id = ?",
                                    (user_id,)).fetchone()
                 token = db.get_setting(conn, "telegram_token")
-            if row:
-                telegram.notify(token, row["telegram_chat_id"],
-                                i18n.tr(i18n.pick(row["lang"], row["browser_lang"]), message))
+            if not row or not wanted(row["notify"], kind, source):
+                return
+            error = None
+            try:
+                done = telegram.notify(token, row["telegram_chat_id"],
+                                       i18n.tr(i18n.pick(row["lang"], row["browser_lang"]), message))
+            except telegram.TelegramError as exc:
+                error = exc
+            if error or done:
+                with db.session(self.cfg.db_path) as conn:
+                    telegram.record(conn, user_id, error)
         except Exception:
             # A notification must never change the result of a wake.
             log.exception("Notification failed")
 
-    def _run(self, log_id, host, source):
-        def tell(template, **values):
-            origin = Msg(" (scheduled)") if source == "schedule" else ""
-            self.notify(host["user_id"], Msg(template, name=host["name"], origin=origin, **values))
+    def _run(self, log_id, host, source, announced=False):
+        def tell(template, kind, **values):
+            self.notify(host["user_id"], Msg(template, name=host["name"], origin=_origin(source), **values), kind,
+                        source)
 
         try:
-            outcome, detail = self._wake(host, lambda: tell("⏳ {name}: wake packet sent{origin}"))
+            outcome, detail = self._wake(
+                host, lambda: announced or tell("⏳ {name}: wake packet sent{origin}", "start"))
         except OSError as exc:
             outcome, detail = "ko", Msg("Packet not sent. {error}", error=str(exc))
         except Exception:
@@ -69,12 +116,11 @@ class Waker:
                 (outcome, str(detail), int(time.time()), log_id),
             )
         label = {"ok": "✅ OK", "ko": "❌ KO", "sent": Msg("📨 Sent")}[outcome]
-        tell("{label} {name}{origin}: {detail}", label=label, detail=detail)
+        tell("{label} {name}{origin}: {detail}", outcome, label=label, detail=detail)
 
     def _wake(self, host, on_sent):
         check = (host["check_method"], host["ip"], host["check_port"])
-        first = net.check(*check)
-        before = first["online"]
+        before = net.check(*check)["online"]
         started = time.monotonic()
         sent = net.send_magic(host["mac"], host["broadcast"], host["port"],
                               net.attached_networks(self.cfg.interfaces))
@@ -84,15 +130,18 @@ class Waker:
         if before:
             return "ok", Msg("Already on")
         on_sent()
-        while time.monotonic() - started < self.cfg.wake_timeout:
+        limit = host["wake_timeout"] or self.cfg.wake_timeout
+        while time.monotonic() - started < limit:
             time.sleep(self.poll)
             if net.is_online(*check):
                 return "ok", Msg("On after {seconds} seconds", seconds=round(time.monotonic() - started))
-        problem = net.check(*check)["error"] or first["error"]
+        last = net.check(*check)
+        if last["online"]:
+            return "ok", Msg("On after {seconds} seconds", seconds=round(time.monotonic() - started))
+        problem = last["error"]
         if problem:
-            return "ko", Msg("No answer within {seconds} seconds. {problem}", seconds=self.cfg.wake_timeout,
-                             problem=problem)
-        return "ko", Msg("No answer within {seconds} seconds", seconds=self.cfg.wake_timeout)
+            return "ko", Msg("No answer within {seconds} seconds. {problem}", seconds=limit, problem=problem)
+        return "ko", Msg("No answer within {seconds} seconds", seconds=limit)
 
 
 class Scheduler:
@@ -151,18 +200,21 @@ class Scheduler:
                 # Marked before starting, so a crash can never repeat the wake.
                 conn.execute("UPDATE schedules SET last_run = ?, enabled = ? WHERE id = ?",
                              (done, 0 if item["kind"] == "once" else 1, item["id"]))
-                host = conn.execute("SELECT * FROM hosts WHERE id = ?", (item["host_id"],)).fetchone()
-                if missed:
-                    self.record_missed(conn, host, missed)
-                if due:
-                    self.waker.start(conn, host, "schedule")
+                hosts = conn.execute(
+                    "SELECT * FROM hosts WHERE id IN (SELECT host_id FROM schedule_targets WHERE schedule_id = :id "
+                    "UNION SELECT m.host_id FROM schedule_targets t JOIN group_members m ON m.group_id = t.group_id "
+                    "WHERE t.schedule_id = :id) ORDER BY name COLLATE NOCASE", {"id": item["id"]}).fetchall()
+                if missed and hosts:
+                    self.record_missed(conn, hosts, missed)
+                if due and hosts:
+                    self.waker.start_many(conn, hosts, "schedule")
             db.set_setting(conn, "scheduler_seen", str(now_utc.timestamp()))
             if time.time() - self.last_cleanup > 86400:
                 self.last_cleanup = time.time()
                 conn.execute("DELETE FROM wake_log WHERE outcome <> 'pending' AND created_at < ?",
                              (int(time.time()) - self.cfg.log_days * 86400,))
 
-    def record_missed(self, conn, host, instants):
+    def record_missed(self, conn, hosts, instants):
         when = lambda at: Stamp(at.astimezone(self.cfg.tz).strftime("%a %d %b %H:%M"))
         if len(instants) == 1:
             detail = Msg("Missed the wake of {when}: the application was not running", when=when(instants[0]))
@@ -170,10 +222,10 @@ class Scheduler:
             detail = Msg("Missed {count} wakes, from {first} to {last}: the application was not running",
                          count=len(instants), first=when(instants[0]), last=when(instants[-1]))
         stamp = int(time.time())
-        conn.execute(
+        conn.executemany(
             "INSERT INTO wake_log (user_id, host_id, host_name, mac, source, outcome, detail, created_at, "
             "finished_at) VALUES (?, ?, ?, ?, 'schedule', 'ko', ?, ?, ?)",
-            (host["user_id"], host["id"], host["name"], host["mac"], str(detail), stamp, stamp))
-        self.waker.pool.submit(self.waker.notify, host["user_id"], Msg(
-            "{label} {name}{origin}: {detail}", label="❌ KO", name=host["name"], origin=Msg(" (scheduled)"),
-            detail=detail))
+            [(h["user_id"], h["id"], h["name"], h["mac"], str(detail), stamp, stamp) for h in hosts])
+        self.waker.pool.submit(self.waker.notify, hosts[0]["user_id"], Msg(
+            "{label} {name}{origin}: {detail}", label="❌ KO", name=_names(hosts), origin=_origin("schedule"),
+            detail=detail), "ko", "schedule")

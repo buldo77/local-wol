@@ -4,8 +4,11 @@
 {% block main %}
 <h1>{{ _('Edit schedule') if item.id else _('Add schedule') }}</h1>
 <form method="post" class="stack">{{ token() }}
-  {% call field('host', _('Host'), _('The host to wake. The wake works like the WoL button: the result goes to the history and, if connected, to Telegram.')) %}
-  <select id="f-host" aria-describedby="help-host" name="host_id">{% for h in hosts %}<option value="{{ h.id }}" {% if h.id|string == item.host_id|string %}selected{% endif %}>{{ h.name }}</option>{% endfor %}</select>
+  {% call group('hosts', _('What to wake'), _('Choose one or more hosts, groups, or both. A group wakes the hosts it has at that moment, and a host chosen twice is woken once. The wake works like the WoL button: the results go to the history and, if connected, to Telegram.')) %}
+    {% if groups %}<h3>{{ _('Groups') }}</h3>
+    <div class="checks">{% for p in groups %}<label class="choice"><input type="checkbox" name="groups" value="{{ p.id }}" {% if p.id in chosen[1] %}checked{% endif %}> {{ p.name }}</label>{% endfor %}</div>
+    <h3>{{ _('Hosts') }}</h3>{% endif %}
+    <div class="checks">{% for h in hosts %}<label class="choice"><input type="checkbox" name="hosts" value="{{ h.id }}" {% if h.id in chosen[0] %}checked{% endif %}> {{ h.name }}</label>{% endfor %}</div>
   {% endcall %}
   {% call group('repeat', _('Repeat'), _('On chosen days: every week, on the days you select. Once: only on the chosen date; afterwards the schedule turns off and you can reuse it by choosing a new date.')) %}
     <label class="choice"><input type="radio" name="kind" value="weekly" {% if item.kind != 'once' %}checked{% endif %}> {{ _('On chosen days') }}</label>

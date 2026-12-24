@@ -6,6 +6,7 @@
 <section><h2>{{ _('Telegram bot') }}</h2>
 {% if bot %}<p>{{ _('In use: @{bot}. Each user connects their own chat from the Account page.', bot=bot) }}</p>
 {% else %}<p>{{ rich('In Telegram, write to @BotFather, send <code>/newbot</code> and paste here the token you receive. Use a bot dedicated to this application.') }}</p>{% endif %}
+{% if bot and problem %}<p class="notice error">{{ _('Messages are not being delivered. {when}: {error}', when=problem_at|when, error=problem|result) }}</p>{% endif %}
 <form method="post" class="stack">{{ token() }}
   {% call field('token', _('New bot token') if bot else _('Bot token'), _('The token that @BotFather gives when you create the bot, like 123456789:AAE-... It is checked with Telegram before it is saved and it is never shown again. A different bot disconnects the chats of all users, who connect again from Account.')) %}
   <input id="f-token" aria-describedby="help-token" name="token" type="password" autocomplete="off" spellcheck="false" required>

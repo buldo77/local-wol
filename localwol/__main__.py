@@ -7,7 +7,7 @@ import threading
 
 from gunicorn.app.base import BaseApplication
 
-from . import net, tls
+from . import backup, net, tls
 from .config import Config
 from .web import create_app
 
@@ -73,6 +73,7 @@ def main():
         # the next start. Waiting for it could take minutes.
         "worker_exit": lambda server, worker: os._exit(0),
     }
+    backup.apply_restore(cfg)  # before the certificate is read
     addresses = [n["address"] for n in net.attached_networks(cfg.interfaces)]
     if cfg.https:
         cert, key = tls.files(cfg.data_dir, addresses, cfg.tls_names)

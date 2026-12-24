@@ -128,8 +128,6 @@ TEXTS = {
     "Telegram notifications": "Notifiche Telegram",
     "Connected through @{bot}.": "Collegato tramite @{bot}.",
     "Connected.": "Collegato.",
-    "You receive a message for every wake and its result.":
-        "Ricevi un messaggio per ogni accensione e per il suo esito.",
     "Send test message": "Invia messaggio di prova",
     "Disconnect": "Scollega",
     "Set up the bot first, in <a href=\"{url}\">Settings</a>.":
@@ -208,11 +206,9 @@ TEXTS = {
         "Testo libero mostrato sotto l'host, per esempio dove si trova o chi lo usa. Fino a 200 caratteri.",
     "Save host": "Salva host",
     "Delete host": "Elimina host",
-    "Delete this host and its schedules?": "Eliminare questo host e le sue pianificazioni?",
     "Waking {name}.": "Accensione di {name} avviata.",
     "{name} is already being woken.": "{name} è già in fase di accensione.",
     "{name} saved.": "{name} salvato.",
-    "{name} deleted, together with its schedules.": "{name} eliminato, insieme alle sue pianificazioni.",
     "You already have a host with this MAC address.": "Hai già un host con questo indirizzo MAC.",
     "{problem}, as seen from Local-WoL, so the online check will show it as off. Use the full name (for example pc.home.lan) or the IP address. See DNS in the guide.":
         "{problem}. Per Local-WoL l'host risulterà quindi sempre spento: usa il nome completo (per esempio pc.casa.lan) o l'indirizzo IP. Vedi DNS nella guida.",
@@ -251,8 +247,6 @@ TEXTS = {
     "A host whose MAC address you already have is updated; columns missing from the file keep their value. If any line is wrong, nothing is imported.":
         "Un host con un indirizzo MAC già presente viene aggiornato; le colonne assenti dal file mantengono il loro valore. Se anche una sola riga è sbagliata, non viene importato nulla.",
     "CSV file": "File CSV",
-    "A file exported from Local-WoL or made with a spreadsheet and saved as CSV. Comma, semicolon and tab separators are all recognised. Up to 1 MB and 1000 hosts.":
-        "Un file esportato da Local-WoL oppure creato con un foglio di calcolo e salvato come CSV. Sono riconosciuti i separatori virgola, punto e virgola e tabulazione. Fino a 1 MB e 1000 host.",
     "Choose a CSV file": "Scegli un file CSV",
     "The first line must contain the column names, at least name and mac":
         "La prima riga deve contenere i nomi delle colonne, almeno name e mac",
@@ -280,9 +274,6 @@ TEXTS = {
         "Prima aggiungi un host, poi potrai pianificare quando accenderlo.",
     "Times are in the {zone} time zone, where it is now {now}.":
         "Gli orari sono nel fuso orario {zone}, dove ora sono le {now}.",
-    "Host": "Host",
-    "The host to wake. The wake works like the WoL button: the result goes to the history and, if connected, to Telegram.":
-        "L'host da accendere. L'accensione funziona come il pulsante WoL: l'esito va nello storico e, se collegato, su Telegram.",
     "Repeat": "Ripetizione",
     "On chosen days: every week, on the days you select. Once: only on the chosen date; afterwards the schedule turns off and you can reuse it by choosing a new date.":
         "Nei giorni scelti: ogni settimana, nei giorni selezionati. Una volta: solo nella data scelta; poi la pianificazione si disattiva e puoi riusarla scegliendo una nuova data.",
@@ -301,7 +292,6 @@ TEXTS = {
     "Date and time must be in the future": "Data e ora devono essere nel futuro",
     "Choose when to repeat": "Scegli quando ripetere",
     "Choose at least one day": "Scegli almeno un giorno",
-    "Schedule for {name} saved.": "Pianificazione per {name} salvata.",
     "Choose a new date to use this schedule again.": "Scegli una nuova data per riusare questa pianificazione.",
     "Schedule deleted.": "Pianificazione eliminata.",
 
@@ -417,4 +407,162 @@ TEXTS = {
     "The file is larger than 1 MB.": "Il file supera 1 MB.",
     "Something went wrong. The details are in the container log.":
         "Qualcosa è andato storto. I dettagli sono nel log del container.",
+
+    # Groups, notifications, separator and backup (version 1.6.0)
+    "Delete this host, also from groups and schedules?": "Eliminare questo host, anche da gruppi e pianificazioni?",
+    "{name} deleted, also from groups and schedules.": "{name} eliminato, anche da gruppi e pianificazioni.",
+    "A file exported from Local-WoL or made with a spreadsheet and saved as CSV. Comma, semicolon, tab, vertical bar and the separator chosen in Account are all recognised. Up to 1 MB and 1000 hosts.":
+        "Un file esportato da Local-WoL oppure creato con un foglio di calcolo e salvato come CSV. Sono riconosciuti virgola, punto e virgola, tabulazione, barra verticale e il separatore scelto in Account. Fino a 1 MB e 1000 host.",
+    "Longest wait (seconds)": "Attesa massima (secondi)",
+    "How long to wait for this host to answer after the wake packet, before reporting KO. From 10 to 900. Leave empty to use the value of the application, {seconds} seconds. Increase it for servers that start slowly.":
+        "Quanto attendere la risposta di questo host dopo il pacchetto di accensione, prima di segnalare KO. Da 10 a 900. Lascia vuoto per usare il valore dell'applicazione, {seconds} secondi. Aumentalo per i server lenti ad avviarsi.",
+    "The longest wait must be from {low} to {high} seconds, or empty":
+        "L'attesa massima deve essere da {low} a {high} secondi, oppure vuota",
+    "Groups": "Gruppi",
+    "All hosts": "Tutti gli host",
+    "Hosts: {count}": "Host: {count}",
+    "group {name}": "gruppo {name}",
+    "Add group": "Aggiungi gruppo",
+    "Edit group": "Modifica gruppo",
+    "Save group": "Salva gruppo",
+    "Delete group": "Elimina gruppo",
+    "Delete this group? Its hosts stay in the list.": "Eliminare questo gruppo? I suoi host restano nell'elenco.",
+    "Group {name} deleted. Its hosts are still in the list.":
+        "Gruppo {name} eliminato. I suoi host sono ancora nell'elenco.",
+    "How the group appears above the list of hosts and in the schedules. Up to 60 characters.":
+        "Come compare il gruppo sopra l'elenco degli host e nelle pianificazioni. Fino a 60 caratteri.",
+    "Hosts of the group": "Host del gruppo",
+    "The hosts woken together by the WoL button of the group and by its schedules. A host can be in several groups.":
+        "Gli host accesi insieme dal pulsante WoL del gruppo e dalle sue pianificazioni. Un host può stare in più gruppi.",
+    "Choose at least one host": "Scegli almeno un host",
+    "You already have a group with this name.": "Hai già un gruppo con questo nome.",
+    "Waking {name}, hosts: {count}.": "Accensione di {name} avviata, host: {count}.",
+    "{name} has no hosts.": "{name} non contiene host.",
+    "⏳ Waking {count} hosts{origin}: {names}": "⏳ Accensione di {count} host{origin}: {names}",
+    "What to wake": "Cosa accendere",
+    "Choose one or more hosts, groups, or both. A group wakes the hosts it has at that moment, and a host chosen twice is woken once. The wake works like the WoL button: the results go to the history and, if connected, to Telegram.":
+        "Scegli uno o più host, gruppi o entrambi. Un gruppo accende gli host che contiene in quel momento, e un host scelto due volte viene acceso una volta sola. L'accensione funziona come il pulsante WoL: gli esiti vanno nello storico e, se collegato, su Telegram.",
+    "Choose at least one host or group": "Scegli almeno un host o un gruppo",
+    "Schedule saved.": "Pianificazione salvata.",
+    "CSV separator": "Separatore CSV",
+    "Character between the columns of the exported file. Automatic uses the semicolon in Italian and the comma in English, as Excel expects. When you import a file, the common separators are recognised anyway.":
+        "Carattere tra le colonne del file esportato. Automatico usa il punto e virgola in italiano e la virgola in inglese, come si aspetta Excel. Quando importi un file, i separatori comuni vengono riconosciuti comunque.",
+    "Comma ( , )": "Virgola ( , )",
+    "Semicolon ( ; )": "Punto e virgola ( ; )",
+    "Tab": "Tabulazione",
+    "Vertical bar ( | )": "Barra verticale ( | )",
+    "Another character": "Altro carattere",
+    "Character": "Carattere",
+    "A single character, for example # or ~. Letters, digits, spaces, quotes and _ cannot be used.":
+        "Un solo carattere, per esempio # o ~. Non si possono usare lettere, cifre, spazi, virgolette, apostrofi e _.",
+    "The separator must be a single character, not a letter, a digit, a space, a quote or _":
+        "Il separatore deve essere un solo carattere, diverso da lettere, cifre, spazi, virgolette, apostrofi e _",
+    "Messages to receive": "Messaggi da ricevere",
+    "Every message": "Tutti",
+    "Errors only": "Solo errori",
+    "Schedules only": "Solo pianificazioni",
+    "Save choice": "Salva scelta",
+    "Every message: the start of each wake and its result. Errors only: only wakes that fail and scheduled wakes that are missed. Schedules only: start and result of scheduled wakes, not of those started with the button.":
+        "Tutti: l'avvio di ogni accensione e il suo esito. Solo errori: soltanto le accensioni non riuscite e quelle pianificate che sono saltate. Solo pianificazioni: avvio ed esito delle accensioni pianificate, non di quelle avviate con il pulsante.",
+    "Last message delivered: {when}": "Ultimo messaggio consegnato: {when}",
+    "Last message not delivered, {when}: {error}": "Ultimo messaggio non consegnato, {when}: {error}",
+    "Messages are not being delivered. {when}: {error}": "I messaggi non vengono consegnati. {when}: {error}",
+    "Backup": "Backup",
+    "A backup holds the data of all users, the Telegram token, the keys of two-factor authentication and the certificates. Keep it in a safe place.":
+        "Un backup contiene i dati di tutti gli utenti, il token Telegram, le chiavi dell'autenticazione a due fattori e i certificati. Conservalo in un posto sicuro.",
+    "Last backup": "Ultimo backup",
+    "No backup yet.": "Nessun backup finora.",
+    "A backup is in progress.": "Un backup è in corso.",
+    "A backup is already in progress.": "Un backup è già in corso.",
+    "Next automatic backup: {when}": "Prossimo backup automatico: {when}",
+    "Back up now": "Esegui backup ora",
+    "Backup started. Reload this page in a few seconds to see the result.":
+        "Backup avviato. Ricarica questa pagina tra qualche secondo per vedere l'esito.",
+    "Backup settings saved.": "Impostazioni del backup salvate.",
+    "Automatic backup": "Backup automatico",
+    "Every day, or once a week on the chosen day. If Local-WoL is stopped at that time, the backup is made as soon as it starts again.":
+        "Ogni giorno, oppure una volta alla settimana nel giorno scelto. Se a quell'ora Local-WoL è fermo, il backup viene eseguito appena riparte.",
+    "Time of the backup, in the {zone} time zone.": "Ora del backup, nel fuso orario {zone}.",
+    "Monday": "Lunedì",
+    "Tuesday": "Martedì",
+    "Wednesday": "Mercoledì",
+    "Thursday": "Giovedì",
+    "Friday": "Venerdì",
+    "Saturday": "Sabato",
+    "Sunday": "Domenica",
+    "Copies to keep": "Copie da conservare",
+    "How many backups stay in each place, from 1 to 365. Older ones are deleted after a new one has been written. Other files are never touched.":
+        "Quanti backup restano in ogni destinazione, da 1 a 365. I più vecchi vengono eliminati dopo la scrittura di uno nuovo. Gli altri file non vengono mai toccati.",
+    "Encryption password": "Password di cifratura",
+    "Remove the encryption password": "Rimuovi la password di cifratura",
+    "Optional, at least 12 characters. With a password the file can be opened only by restoring it in Local-WoL with the same password: if you lose it, the backup is lost. Recommended for a network share or an S3 storage.":
+        "Facoltativa, almeno 12 caratteri. Con una password il file si può aprire solo ripristinandolo in Local-WoL con la stessa password: se la perdi, il backup è perso. Consigliata per una condivisione di rete o uno storage S3.",
+    "Folder of the NAS": "Cartella del NAS",
+    "Network share": "Condivisione di rete",
+    "S3 storage": "Storage S3",
+    "Save here": "Salva qui",
+    "Folder": "Cartella",
+    "Path inside the container. {default} is the backups folder next to the data of Local-WoL. To use another folder of the NAS, connect it to {mount} in the compose file, then write {mount} here.":
+        "Percorso dentro il container. {default} è la cartella backups accanto ai dati di Local-WoL. Per usare un'altra cartella del NAS, collegala a {mount} nel file compose, poi scrivi qui {mount}.",
+    "Server": "Server",
+    "Shared folder": "Cartella condivisa",
+    "Subfolder": "Sottocartella",
+    "Name or IP address of the computer or NAS that shares the folder (SMB, the Windows file sharing), for example 192.168.1.30.":
+        "Nome o indirizzo IP del computer o del NAS che condivide la cartella (SMB, la condivisione file di Windows), per esempio 192.168.1.30.",
+    "Name of the share only, for example Backup.": "Solo il nome della condivisione, per esempio Backup.",
+    "Optional, for example nas/local-wol. It is created if it does not exist.":
+        "Facoltativa, per esempio nas/local-wol. Se non esiste viene creata.",
+    "A user who can write to the share. For a Windows domain write user@domain.":
+        "Un utente che può scrivere nella condivisione. Per un dominio Windows scrivi utente@dominio.",
+    "Password of that user. It is never shown again.": "Password di quell'utente. Non viene più mostrata.",
+    "Saved: leave empty to keep it": "Salvata: lascia vuoto per mantenerla",
+    "Address": "Indirizzo",
+    "Region": "Regione",
+    "Bucket": "Bucket",
+    "Access key": "Chiave di accesso",
+    "Secret key": "Chiave segreta",
+    "Address of the service without the bucket, for example https://s3.eu-south-1.amazonaws.com. Any S3 compatible storage works: Amazon, Backblaze, Wasabi, Cloudflare R2, MinIO.":
+        "Indirizzo del servizio senza il bucket, per esempio https://s3.eu-south-1.amazonaws.com. Va bene qualsiasi storage compatibile S3: Amazon, Backblaze, Wasabi, Cloudflare R2, MinIO.",
+    "The one indicated by the service, for example eu-south-1. For Cloudflare R2 write auto; for MinIO leave us-east-1.":
+        "Quella indicata dal servizio, per esempio eu-south-1. Per Cloudflare R2 scrivi auto; per MinIO lascia us-east-1.",
+    "Name of the bucket, which must already exist.": "Nome del bucket, che deve già esistere.",
+    "The key must be allowed to write, list and delete the objects of this bucket.":
+        "La chiave deve avere il permesso di scrivere, elencare ed eliminare gli oggetti di questo bucket.",
+    "Secret of the access key. It is never shown again.": "Segreto della chiave di accesso. Non viene più mostrato.",
+    "Your password": "La tua password",
+    "Save settings": "Salva impostazioni",
+    "The password you use to sign in to Local-WoL. It is asked because backups hold the data of all users.":
+        "La password con cui accedi a Local-WoL. Viene chiesta perché i backup contengono i dati di tutti gli utenti.",
+    "To restore a backup see the user manual, Backup section.":
+        "Per ripristinare un backup vedi il manuale d'uso, sezione Backup.",
+    "❌ The backup of Local-WoL failed. See the Backup page.":
+        "❌ Il backup di Local-WoL non è riuscito. Vedi la pagina Backup.",
+    "The folder {folder} cannot be used: {error}. Check that it is mounted in the container and that Local-WoL can write to it":
+        "La cartella {folder} non è utilizzabile: {error}. Controlla che sia collegata al container e che Local-WoL possa scriverci",
+    "The network share refused the username or the password": "La condivisione di rete ha rifiutato il nome utente o la password",
+    "The network share cannot be used: {error}": "La condivisione di rete non è utilizzabile: {error}",
+    "The S3 storage cannot be used: {error}": "Lo storage S3 non è utilizzabile: {error}",
+    "The folder name contains characters that are not allowed":
+        "Il nome della cartella contiene caratteri non ammessi",
+    "The encryption password must have at least {count} characters":
+        "La password di cifratura deve avere almeno {count} caratteri",
+    "The number of copies must be from 1 to 365": "Il numero di copie deve essere da 1 a 365",
+    "Choose at least one place for the backup": "Scegli almeno una destinazione per il backup",
+    "The folder must be {default}, or {mount} and its subfolders":
+        "La cartella deve essere {default}, oppure {mount} e le sue sottocartelle",
+    "Enter the name or the IP address of the server, without slashes":
+        "Inserisci il nome o l'indirizzo IP del server, senza barre",
+    "Enter the name of the shared folder, without slashes": "Inserisci il nome della cartella condivisa, senza barre",
+    "Enter the username and the password of the network share":
+        "Inserisci il nome utente e la password della condivisione di rete",
+    "The S3 address must be like https://s3.example.com, without the bucket":
+        "L'indirizzo S3 deve essere come https://s3.example.com, senza il bucket",
+    "The S3 region is not valid": "La regione S3 non è valida",
+    "The name of the bucket is not valid": "Il nome del bucket non è valido",
+    "Enter the access key and the secret key of the S3 storage":
+        "Inserisci la chiave di accesso e la chiave segreta dello storage S3",
+    "Wrong password, or damaged file": "Password sbagliata o file danneggiato",
+    "This backup is encrypted: its password is needed": "Questo backup è cifrato: serve la sua password",
+    "This file is not a backup of Local-WoL": "Questo file non è un backup di Local-WoL",
+    "The database in this backup is damaged": "Il database di questo backup è danneggiato",
 }

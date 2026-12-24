@@ -1,4 +1,4 @@
-{% extends 'base.html' %}{% from 'macros.html' import token, field, tip_button, tip_text with context %}
+{% extends 'base.html' %}{% from 'macros.html' import token, field, group, tip_button, tip_text with context %}
 {% block title %}{{ _('Account') }}{% endblock %}{% block width %}narrow{% endblock %}
 {% set nav = 'account' %}
 {% block main %}
@@ -11,13 +11,27 @@
   {% call field('theme', _('Theme'), _('Colours of the pages. Automatic follows the setting of the phone or computer you are using.')) %}
   <select id="f-theme" aria-describedby="help-theme" name="theme">{% for value, label in [('', 'Automatic'), ('light', 'Light'), ('dark', 'Dark')] %}<option value="{{ value }}" {% if user.theme == value %}selected{% endif %}>{{ _(label) }}</option>{% endfor %}</select>
   {% endcall %}
+  {% call field('csv', _('CSV separator'), _('Character between the columns of the exported file. Automatic uses the semicolon in Italian and the comma in English, as Excel expects. When you import a file, the common separators are recognised anyway.')) %}
+  <select id="f-csv" aria-describedby="help-csv" name="csv_separator">{% for value, label in [('', 'Automatic'), ('comma', 'Comma ( , )'), ('semicolon', 'Semicolon ( ; )'), ('tab', 'Tab'), ('pipe', 'Vertical bar ( | )'), ('custom', 'Another character')] %}<option value="{{ value }}" {% if separator == value %}selected{% endif %}>{{ _(label) }}</option>{% endfor %}</select>
+  {% endcall %}
+  {% call field('custom', _('Character'), _('A single character, for example # or ~. Letters, digits, spaces, quotes and _ cannot be used.'), 'csv_separator=custom') %}
+  <input id="f-custom" aria-describedby="help-custom" name="csv_custom" value="{{ user.csv_separator if separator == 'custom' else '' }}" maxlength="1" autocomplete="off">
+  {% endcall %}
   <div class="actions"><button class="primary">{{ _('Save preferences') }}</button></div>
 </form>
 </section>
 <section><h2>{{ _('Telegram notifications') }}</h2>
 {% if user.telegram_chat_id %}
-<p>{% if bot %}{{ _('Connected through @{bot}.', bot=bot) }}{% else %}{{ _('Connected.') }}{% endif %} {{ _('You receive a message for every wake and its result.') }}</p>
-<form method="post" action="{{ url_for('account_telegram') }}" class="actions">{{ token() }}<button name="action" value="test">{{ _('Send test message') }}</button><button class="danger" name="action" value="disconnect">{{ _('Disconnect') }}</button></form>
+<p>{% if bot %}{{ _('Connected through @{bot}.', bot=bot) }}{% else %}{{ _('Connected.') }}{% endif %} </p>
+{% if user.telegram_error %}<p class="notice error">{{ _('Last message not delivered, {when}: {error}', when=user.telegram_error_at|when, error=user.telegram_error|result) }}</p>
+{% elif user.telegram_ok_at %}<p>{{ _('Last message delivered: {when}', when=user.telegram_ok_at|when) }}</p>{% endif %}
+<form method="post" action="{{ url_for('account_telegram') }}" class="stack">{{ token() }}<input type="hidden" name="action" value="choose">
+  {% call field('notify', _('Messages to receive'), _('Every message: the start of each wake and its result. Errors only: only wakes that fail and scheduled wakes that are missed. Schedules only: start and result of scheduled wakes, not of those started with the button.')) %}
+  <select id="f-notify" aria-describedby="help-notify" name="notify">{% for value, label in [('', 'Every message'), ('errors', 'Errors only'), ('schedules', 'Schedules only')] %}<option value="{{ value }}" {% if user.notify == value %}selected{% endif %}>{{ _(label) }}</option>{% endfor %}</select>
+  {% endcall %}
+  <div class="actions"><button class="primary">{{ _('Save choice') }}</button></div>
+</form>
+<form method="post" action="{{ url_for('account_telegram') }}" class="actions after">{{ token() }}<button name="action" value="test">{{ _('Send test message') }}</button><button class="danger" name="action" value="disconnect">{{ _('Disconnect') }}</button></form>
 {% elif not telegram_ready %}
 <p>{% if user.is_admin %}{{ rich('Set up the bot first, in <a href="{url}">Settings</a>.', url=url_for('settings')) }}{% else %}{{ _('Not available yet: an administrator has to set up the bot.') }}{% endif %}</p>
 {% elif user.telegram_code %}

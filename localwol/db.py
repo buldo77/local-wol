@@ -24,7 +24,12 @@ CREATE TABLE IF NOT EXISTS users (
   last_login INTEGER,
   lang TEXT NOT NULL DEFAULT '',
   browser_lang TEXT NOT NULL DEFAULT '',
-  theme TEXT NOT NULL DEFAULT ''
+  theme TEXT NOT NULL DEFAULT '',
+  csv_separator TEXT NOT NULL DEFAULT '',
+  notify TEXT NOT NULL DEFAULT '',
+  telegram_ok_at INTEGER,
+  telegram_error TEXT NOT NULL DEFAULT '',
+  telegram_error_at INTEGER
 );
 CREATE TABLE IF NOT EXISTS recovery_codes (
   id INTEGER PRIMARY KEY,
@@ -42,12 +47,23 @@ CREATE TABLE IF NOT EXISTS hosts (
   check_method TEXT NOT NULL DEFAULT 'none',
   check_port INTEGER,
   notes TEXT NOT NULL DEFAULT '',
+  wake_timeout INTEGER,
   UNIQUE (user_id, mac)
+);
+CREATE TABLE IF NOT EXISTS host_groups (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL COLLATE NOCASE,
+  UNIQUE (user_id, name)
+);
+CREATE TABLE IF NOT EXISTS group_members (
+  group_id INTEGER NOT NULL REFERENCES host_groups(id) ON DELETE CASCADE,
+  host_id INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+  PRIMARY KEY (group_id, host_id)
 );
 CREATE TABLE IF NOT EXISTS schedules (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  host_id INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
   kind TEXT NOT NULL,
   days TEXT NOT NULL DEFAULT '',
   run_date TEXT NOT NULL DEFAULT '',
@@ -55,6 +71,14 @@ CREATE TABLE IF NOT EXISTS schedules (
   enabled INTEGER NOT NULL DEFAULT 1,
   last_run TEXT NOT NULL DEFAULT ''
 );
+-- What a schedule wakes: hosts, and groups with the hosts they have at that moment.
+CREATE TABLE IF NOT EXISTS schedule_targets (
+  schedule_id INTEGER NOT NULL REFERENCES schedules(id) ON DELETE CASCADE,
+  host_id INTEGER REFERENCES hosts(id) ON DELETE CASCADE,
+  group_id INTEGER REFERENCES host_groups(id) ON DELETE CASCADE,
+  CHECK ((host_id IS NULL) <> (group_id IS NULL))
+);
+CREATE INDEX IF NOT EXISTS schedule_targets_schedule ON schedule_targets (schedule_id);
 CREATE TABLE IF NOT EXISTS wake_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -72,8 +96,11 @@ CREATE INDEX IF NOT EXISTS wake_log_user ON wake_log (user_id, id DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS wake_log_pending ON wake_log (host_id) WHERE outcome = 'pending';
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
-# Columns of `users` added after the first release. An empty value follows the browser or the device.
-USER_COLUMNS = ("lang", "browser_lang", "theme")
+# Columns added after the first release.
+TEXT = "TEXT NOT NULL DEFAULT ''"
+USER_COLUMNS = {"lang": TEXT, "browser_lang": TEXT, "theme": TEXT, "csv_separator": TEXT, "notify": TEXT,
+                "telegram_ok_at": "INTEGER", "telegram_error": TEXT, "telegram_error_at": "INTEGER"}
+HOST_COLUMNS = {"wake_timeout": "INTEGER"}
 
 
 def connect(path):
@@ -143,6 +170,32 @@ def secret_key(data_dir):
     return key
 
 
+def columns(conn, table):
+    return {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
+
+
+def split_schedule_targets(conn, path):
+    """Up to version 1.5 a schedule had a single host, in a column that SQLite can only remove by copying."""
+    if "host_id" not in columns(conn, "schedules"):
+        return
+    copy = sqlite3.connect(path + ".before-1.6.0")
+    try:
+        conn.backup(copy)
+    finally:
+        copy.close()
+    conn.execute("PRAGMA foreign_keys = OFF")
+    kept = "id, user_id, kind, days, run_date, run_time, enabled, last_run"
+    statements = {s.split("(")[0].split()[-1]: s for s in SCHEMA.split(";") if "CREATE TABLE" in s}
+    with transaction(conn):
+        conn.execute(statements["schedules"].replace("EXISTS schedules", "EXISTS schedules_new"))
+        conn.execute(statements["schedule_targets"])
+        conn.execute("INSERT INTO schedule_targets (schedule_id, host_id) SELECT id, host_id FROM schedules")
+        conn.execute(f"INSERT INTO schedules_new ({kept}) SELECT {kept} FROM schedules")
+        conn.execute("DROP TABLE schedules")
+        conn.execute("ALTER TABLE schedules_new RENAME TO schedules")
+    conn.execute("PRAGMA foreign_keys = ON")
+
+
 def init(cfg):
     os.makedirs(cfg.data_dir, exist_ok=True)
     os.umask(0o077)
@@ -154,11 +207,13 @@ def init(cfg):
                 os.replace(old + suffix, cfg.db_path + suffix)
     with session(cfg.db_path) as conn:
         conn.execute("PRAGMA journal_mode = WAL")
+        split_schedule_targets(conn, cfg.db_path)
         conn.executescript(SCHEMA)
-        existing = {r["name"] for r in conn.execute("PRAGMA table_info(users)")}
-        for column in USER_COLUMNS:
-            if column not in existing:
-                conn.execute(f"ALTER TABLE users ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+        for table, added in (("users", USER_COLUMNS), ("hosts", HOST_COLUMNS)):
+            existing = columns(conn, table)
+            for column, kind in added.items():
+                if column not in existing:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
         conn.execute(
             "UPDATE wake_log SET outcome = 'ko', detail = 'Interrupted: the application restarted', "
             "finished_at = ? WHERE outcome = 'pending'",

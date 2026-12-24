@@ -2,7 +2,7 @@
 
 [Versione italiana](MANUALE.md)
 
-Version 1.5.0. This manual explains how to use the application. To install and configure it on the NAS see the [README](../README.md).
+Version 1.6.0. This manual explains how to use the application. To install and configure it on the NAS see the [README](../README.md).
 
 The interface is in English and Italian (see [Language and appearance](#language-and-appearance)). In this manual the names of pages, buttons and fields are in *italics*, as they appear in English. The installed version is shown at the bottom of every page, including the sign-in page. Next to each field there is a **?** button that shows the explanation in the page; on a computer the same explanation also appears when you hover over the button with the mouse.
 
@@ -105,6 +105,7 @@ Press *Add host*, or the name of an existing host.
 | *TCP port* | With *TCP port* | A port that is open when the host is on: 3389 Windows Remote Desktop, 22 SSH, 445 Windows file sharing, 8006 Proxmox. A closed port counts as off. |
 | *Broadcast address* | No | Inside *Network options*. Empty = the packet is sent on all the networks Local-WoL is attached to (suggested in the field). For a host on a VLAN that Local-WoL is not attached to, enter the broadcast address of that VLAN, e.g. `192.168.20.255`: the router must be configured to forward it. |
 | *WoL port* | Yes | Inside *Network options*. UDP port of the packet: 9 is almost always right, some devices want 7. |
+| *Longest wait (seconds)* | No | Only with a check. How long to wait for the answer of this host before reporting *KO*, from 10 to 900. Empty = the general value of the application (180, unless the administrator changed it). It is decided by the owner of the host and applies only to that host. Increase it for servers that start slowly. |
 | *Notes* | No | Free text shown under the host. Up to 200 characters. |
 
 Which check to choose:
@@ -124,7 +125,17 @@ Yellow warnings can appear when you save:
 
 ### Deleting a host
 
-Open the host and press *Delete host*. Its schedules are deleted too; the entries in the history stay.
+Open the host and press *Delete host*. It is also removed from groups and schedules; a schedule left with nothing to wake is deleted. The entries in the history stay.
+
+### Groups
+
+A group wakes several hosts together, for example all the PCs of a laboratory. Like hosts, groups are private.
+
+1. In *Hosts* press *Add group*, enter the *Name*, tick the *Hosts of the group* and press *Save group*.
+2. The group appears above the list with its own *WoL* button, which wakes all its hosts.
+3. Click the name of the group to change or delete it. *Delete group* does not delete the hosts.
+
+A host can be in several groups. Each host has its own result in the history; hosts that are already waking are skipped.
 
 ## 5. Waking a host with the WoL button
 
@@ -132,7 +143,7 @@ Press *WoL* next to the host. This is what happens:
 
 1. If the host has a check, Local-WoL verifies whether it is already on.
 2. It sends the Wake-on-LAN packet (three times, 0.1 seconds apart).
-3. If the host has a check and was not already on, it checks it again every 3 seconds for up to 180 seconds (default value).
+3. If the host has a check and was not already on, it checks it again every 3 seconds for up to 180 seconds (default value), or for the *Longest wait* of that host.
 4. It writes the result in the history and, if you have connected Telegram, sends you the messages.
 
 During the wake the button is disabled. A second command on the same host, even from another device or from a schedule, is ignored until the first one has finished.
@@ -146,12 +157,16 @@ During the wake the button is disabled. A second command on the same host, even 
 ## 6. Importing and exporting hosts
 
 - *Export* downloads your list as a CSV file (`wol-hosts.csv`), useful as a backup or to edit it with a spreadsheet.
-- *Import* uploads a CSV file. The first line must contain the column names: `name,mac,ip,broadcast,port,check_method,check_port,notes`. Only `name` and `mac` are required. Accepted separators: comma, semicolon, tab.
+- *Import* uploads a CSV file. The first line must contain the column names: `name,mac,ip,broadcast,port,check_method,check_port,notes,wake_timeout`. Only `name` and `mac` are required.
+
+The separator of the exported file is the one chosen in [Account](#language-and-appearance). When you import, comma, semicolon, tab, vertical bar and your own separator are recognised without changing anything.
 
 Import rules:
 
 - A host whose MAC already exists is **updated**; columns missing from the file keep their current value.
 - If even one line is wrong, **nothing is imported** and the message shows the lines to correct.
+- `wake_timeout` is the longest wait in seconds; empty = general value.
+- Groups are not in the file.
 - `check_method` is `none`, `ping` or `tcp`. The `ip` column also accepts a host name.
 - At most 1 MB and 1000 hosts per file.
 
@@ -161,7 +176,7 @@ The *Schedules* page lists the scheduled wakes. Press *Add schedule* to create o
 
 | Field | Explanation |
 |---|---|
-| *Host* | The host to wake |
+| *What to wake* | One or more hosts, groups, or both. A group wakes the hosts it has at that moment; a host chosen twice is woken once. |
 | *Repeat* | *On chosen days*: every week on the selected days. *Once*: only on the chosen date, then the schedule turns off. |
 | Days | With *On chosen days*: tap the days you want (highlighted in yellow) |
 | *Date* | With *Once*: the day of the wake, not in the past |
@@ -170,7 +185,7 @@ The *Schedules* page lists the scheduled wakes. Press *Add schedule* to create o
 How they work:
 
 - Local-WoL checks the schedules every 10 seconds, even with the browser closed, as long as the container is running. The wake starts within 10 seconds of the set time.
-- The wake works like the *WoL* button: result in the history with origin *Schedule* and Telegram messages with "(scheduled)".
+- The wake works like the *WoL* button: result in the history with origin *Schedule* and Telegram messages with "(scheduled)". With several hosts there is one start message, then one result for each host.
 - If you turn on or save a weekly schedule after today's time, it starts from the next chosen day.
 - *Turn off* suspends a schedule without deleting it; *Turn on* resumes it. A *Once* schedule that has already run is turned on again by choosing a new date.
 - **Daylight saving**: a time that does not exist in March (e.g. 02:30) runs one hour later; one that repeats in October runs only once.
@@ -178,7 +193,7 @@ How they work:
 **Missed wakes.** If Local-WoL is stopped at the set time (NAS off, update, container stopped):
 
 - If it starts again within 5 minutes, the wake is still done.
-- Otherwise it is recorded in the history as *KO* with the detail *Missed...* and notified on Telegram. If several wakes of the same schedule were missed in the same period, a single entry shows their number and the period (e.g. *Missed 4 wakes, from Fri 01 Mar 07:30 to Mon 04 Mar 07:30*). At most the last 31 days are considered.
+- Otherwise it is recorded in the history as *KO* with the detail *Missed...* and notified on Telegram. If several wakes of the same schedule were missed in the same period, a single entry, also for a schedule with several hosts, shows their number and the period (e.g. *Missed 4 wakes, from Fri 01 Mar 07:30 to Mon 04 Mar 07:30*). At most the last 31 days are considered.
 
 ## 8. History
 
@@ -194,6 +209,7 @@ In *Account > Language and appearance* choose, then press *Save preferences*:
 |---|---|---|
 | *Language* | *Automatic*, *English*, *Italiano* | Language of the pages and of your Telegram messages. *Automatic* follows the language of the browser; if that is neither Italian nor English, English is used. |
 | *Theme* | *Automatic*, *Light*, *Dark* | Colours of the pages. *Automatic* follows the setting of the phone or computer. |
+| *CSV separator* | *Automatic*, *Comma*, *Semicolon*, *Tab*, *Vertical bar*, *Another character* | Separator of the exported file. *Automatic* uses the comma in English and the semicolon in Italian, as Excel expects. With *Another character* enter a single *Character*, for example `#`: letters, digits, spaces, quotes and `_` cannot be used. |
 
 Preferences are personal and apply on all your devices. The browser also remembers them for the sign-in page. At the bottom of the *Sign in* page you can change the language before signing in: that choice becomes your preference.
 
@@ -211,17 +227,28 @@ If you have lost both the phone and the recovery codes, ask the administrator to
 
 ### Telegram notifications
 
-To receive them, the administrator must have set up the bot (see [Settings](#settings)).
+To receive them, the administrator must have set up the bot (see [Settings](#settings)). The main steps of the whole setup are in the [README, Telegram section](../README.md#5-telegram).
 
 1. *Account > Connect Telegram*.
 2. Press the link *Open @botname in Telegram* and then *Start* in the chat of the bot. If nothing happens, send the bot the message `/start` followed by the code shown in the page.
 3. Go back to Local-WoL and press *Finish connecting*. The bot writes *Local-WoL is connected to this chat*.
 
-Messages you will receive:
+In *Messages to receive* choose, then press *Save choice*:
+
+| Choice | What arrives |
+|---|---|
+| *Every message* | Start and result of every wake |
+| *Errors only* | Only wakes that fail and scheduled wakes that are missed |
+| *Schedules only* | Start and result of scheduled wakes, not of those started with the button |
+
+*Account* also shows the last message delivered or, in red, the last one not delivered with the reason. You see only the errors of your own messages, and nobody else sees them: administrators see only the general problems of the bot.
+
+Messages you can receive:
 
 | Message | When |
 |---|---|
 | ⏳ *Name: wake packet sent* | Packet sent to a host that is off and has a check |
+| ⏳ *Waking N hosts: ...* | Several hosts woken together, by a group or a schedule |
 | ✅ *OK Name: On after N seconds* | The host answered |
 | ✅ *OK Name: Already on* | The host was already on |
 | ❌ *KO Name: No answer within N seconds* | No answer |
@@ -232,7 +259,7 @@ Messages you will receive:
 
 ## 10. Administration
 
-The *Users* and *Settings* pages appear only to administrators.
+The *Users*, *Settings* and *Backup* pages appear only to administrators.
 
 ### Users
 
@@ -253,9 +280,34 @@ If all the administrators are locked out, access is restored from the NAS: see *
 
 ### Settings
 
-- **Telegram bot**: create a bot by writing to @BotFather in Telegram (`/newbot`) and paste the token in *Bot token*. The token is checked with Telegram and is not shown again. If you change bot, all users have to connect their chat again. *Remove bot* turns off notifications for everyone.
+- **Telegram bot**: create a bot by writing to @BotFather in Telegram (`/newbot`) and paste the token in *Bot token*. The token is checked with Telegram and is not shown again. If you change bot, all users have to connect their chat again. *Remove bot* turns off notifications for everyone. A red notice reports the general problems of the bot, such as an invalid token or Telegram not reachable; it never shows hosts or data of other users.
 - **Networks Local-WoL can wake directly**: the networks Local-WoL is attached to, with their broadcast address. The hosts of these networks wake up without further configuration. If only an address like `172.x.x.x` appears, the container is not attached to the LAN.
 - A red notice tells you if ping does not work in the container.
+
+### Backup
+
+A backup is a single file with the data of all users, the settings and the certificates. At first the backup is made every day at 03:00 in the folder of the NAS, keeping 7 copies.
+
+The page shows the result of the *Last backup* for each place and the date of the next one. *Back up now* makes one at once, with the saved settings: use it to verify a new place.
+
+| Field | Explanation |
+|---|---|
+| *Automatic backup* | Turns the scheduled backup on or off. *Back up now* always works. |
+| *Repeat*, *Time* | Every day or one day a week. If Local-WoL is stopped at that time, the backup is made as soon as it starts again. |
+| *Copies to keep* | From 1 to 365, in each place. Older backups are deleted; other files are never touched. |
+| *Encryption password* | Optional, at least 12 characters. Without it, whoever has the file can read the data. **If you lose it, the backup cannot be opened.** Recommended for shares and S3. |
+| *Folder of the NAS* | `/data/backups`, or `/backup` if another folder is connected (README, Backup section) |
+| *Network share* | *Server*, *Shared folder*, optional *Subfolder*, *Username* and *Password* of a user who can write there |
+| *S3 storage* | *Address* without the bucket, *Region*, existing *Bucket*, optional *Subfolder*, *Access key* and *Secret key*. The key must be able to write, list and delete. |
+| *Your password* | The one you use to sign in, asked every time you save |
+
+You can use more than one place at the same time: if one fails, the others receive the backup anyway. The saved passwords are never shown: leave the field empty to keep them. If a backup fails, administrators connected to Telegram receive a message.
+
+**Restoring a backup.** It is done from the NAS over SSH and replaces the data of all users:
+
+1. Copy the file to the `backups` folder, inside the `local-wol` folder. If it comes from the network share or S3, download it first.
+2. Run `docker exec -it local-wol python -m localwol.cli restore FILE_NAME`. If the file is encrypted, enter its password. If the file is damaged or the password is wrong, nothing changes. If *Permission denied* appears, restart the container, which fixes the permissions, and repeat.
+3. Restart the container. The previous data stays in the folder `before-restore-<date>`: delete it when you are sure you no longer need it.
 
 ## 11. Troubleshooting
 
@@ -268,9 +320,13 @@ If all the administrators are locked out, access is restored from the NAS: see *
 | *Too many failed attempts* | Too many wrong attempts | Wait 15 minutes |
 | The host does not wake up (result *KO*) | Computer not prepared | Check WoL in the BIOS and in the network card, wired connection, Fast startup off on Windows |
 | The host does not wake up and is on another VLAN | The broadcast does not cross the router | Enter the *Broadcast address* of the VLAN and enable forwarding on the router, or attach Local-WoL to that VLAN |
-| The host wakes up but the result is *KO* | The check cannot reach it | With *Ping* on Windows: switch to *TCP port* 3389. Verify that the firewall between the networks allows the check. Increase the time limit if startup is slow. |
+| The host wakes up but the result is *KO* | The check cannot reach it | With *Ping* on Windows: switch to *TCP port* 3389. Verify that the firewall between the networks allows the check. If startup is slow, increase the *Longest wait* of the host. |
 | State *Off* on a host that is on | As above, or closed port | Choose a port that is really open, or ping |
 | *The name ... is not known to the DNS server* | Name not registered in the DNS, short name, `.local` or NetBIOS name | Use the full name registered in the DNS of the router, or the IP. For short names the administrator can set `dns_search` in the compose file. |
 | *Missed...* in the history | Local-WoL was stopped at the scheduled time | Make sure that the NAS and the container are running at that time |
-| No Telegram messages | Chat not connected, bot removed or NAS without Internet access | *Account > Send test message*; if it fails, the message says why |
+| No Telegram messages | Chat not connected, bot removed or NAS without Internet access | *Account > Send test message*; if it fails, the message says why. Also check the choice in *Messages to receive*. |
+| Excel shows the CSV in a single column | Separator different from the one Excel expects | Change *CSV separator* in *Account* and export again |
+| Backup: *The folder ... cannot be used* | Folder not connected or without permissions | Check the `/backup` line of the compose file and recreate the application |
+| Backup: *The network share cannot be used* or *refused the username or the password* | Wrong data, or server off | Check server, name of the share, username and password, and that SMB 2 or 3 is on |
+| Backup: *The S3 storage cannot be used* | Wrong address, region, bucket or key | Check them with the provider, and the permissions of the key |
 | *This page has expired* | Page open for a long time | Reload the page and repeat the operation |

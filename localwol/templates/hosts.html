@@ -3,8 +3,18 @@
 {% set nav = 'index' %}
 {% block main %}
 <div class="head"><h1>{{ _('Hosts') }}</h1>
-  <div class="actions"><a class="button" href="{{ url_for('import_hosts') }}">{{ _('Import') }}</a>{% if hosts %}<a class="button" href="{{ url_for('export') }}">{{ _('Export') }}</a>{% endif %}<a class="button primary" href="{{ url_for('edit_host') }}">{{ _('Add host') }}</a></div>
+  <div class="actions"><a class="button" href="{{ url_for('import_hosts') }}">{{ _('Import') }}</a>{% if hosts %}<a class="button" href="{{ url_for('export') }}">{{ _('Export') }}</a><a class="button" href="{{ url_for('edit_group') }}">{{ _('Add group') }}</a>{% endif %}<a class="button primary" href="{{ url_for('edit_host') }}">{{ _('Add host') }}</a></div>
 </div>
+{% if groups %}
+<h2>{{ _('Groups') }}</h2>
+<ul class="list groups">
+  {% for p in groups %}
+  <li><div class="who"><a href="{{ url_for('edit_group', group_id=p.id) }}" title="{{ _('Edit {name}', name=p.name) }}">{{ p.name }}</a><span>{{ _('Hosts: {count}', count=p.size) }}</span></div>
+    <form method="post" action="{{ url_for('wake_group', group_id=p.id) }}">{{ token() }}<button class="wol" aria-label="{{ _('WoL: wake {name}', name=p.name) }}">WoL</button></form></li>
+  {% endfor %}
+</ul>
+<h2>{{ _('All hosts') }}</h2>
+{% endif %}
 {% if hosts %}
 <ul class="hosts" id="hosts" data-texts="{{ {'waking': _('Waking, {seconds} s', seconds='{seconds}'), 'on': _('On'), 'off': _('Off'), 'sent': _('Packet sent'), 'none': _('No online check'), 'sending': _('Sending packet'), 'lost': _('The application cannot be reached. Check your connection or VPN')}|tojson|forceescape }}">
   {% for h in hosts %}
